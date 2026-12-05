@@ -1,5 +1,10 @@
 package dev.musicapp.ui.library
 
+import dev.musicapp.ui.components.rememberSectionIndex
+import dev.musicapp.ui.components.FastScroller
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,6 +25,10 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.filled.FolderOff
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Folder
@@ -80,6 +89,7 @@ fun LibraryScreen(
     onOpenAlbum: (String) -> Unit,
     onOpenArtist: (String) -> Unit,
     onOpenFolder: (String) -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val vm: LibraryViewModel = viewModel { LibraryViewModel(container.library) }
     val pager = rememberPagerState { TABS.size }
@@ -95,6 +105,7 @@ fun LibraryScreen(
                     actions = {
                         if (pager.currentPage == 0) SortMenu(vm)
                         IconButton(onClick = vm::rescan) { Icon(Icons.Default.Refresh, "Quét lại") }
+                        IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, "Cài đặt") }
                     },
                 )
                 ScanBanner(scan)
@@ -119,7 +130,7 @@ fun LibraryScreen(
                 0 -> SongsPage(vm, container)
                 1 -> AlbumsPage(vm, onOpenAlbum)
                 2 -> ArtistsPage(vm, onOpenArtist)
-                else -> FoldersPage(vm, onOpenFolder)
+                else -> FoldersPage(vm, onOpenFolder) { container.settings.excludeFolder(it) }
             }
         }
     }
@@ -174,9 +185,25 @@ private fun ScanBanner(scan: ScanState) {
 private fun SongsPage(vm: LibraryViewModel, container: AppContainer) {
     val tracks by vm.tracks.collectAsStateWithLifecycle()
     val player by container.player.state.collectAsStateWithLifecycle()
+    val sort by vm.sort.collectAsStateWithLifecycle()
     val list = tracks ?: return LoadingBox()
     if (list.isEmpty()) return NoMusic()
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 8.dp)) {
+    val listState = rememberLazyListState()
+    // Mục lục theo cột đang sắp xếp (offset 1: nút "Phát ngẫu nhiên" đứng đầu).
+    val sections by rememberSectionIndex(list, offset = 1) { t ->
+        when (sort) {
+            TrackSort.ARTIST -> t.artist
+            TrackSort.ALBUM -> t.album
+            else -> t.title
+        }
+    }
+    val index = sections?.takeIf { sort != TrackSort.RECENTLY_ADDED && list.size >= FAST_SCROLL_MIN && it.isUseful }
+    Box(Modifier.fillMaxSize()) {
+    LazyColumn(
+        Modifier.fillMaxSize().padding(end = if (index != null) FAST_SCROLL_WIDTH else 0.dp),
+        state = listState,
+        contentPadding = PaddingValues(bottom = 8.dp),
+    ) {
         item {
             FilledTonalButton(
                 onClick = { container.player.play(list, shuffle = true) },
@@ -194,6 +221,8 @@ private fun SongsPage(vm: LibraryViewModel, container: AppContainer) {
             )
         }
     }
+    index?.let { FastScroller(it, onJump = listState::scrollToItem, modifier = Modifier.align(Alignment.CenterEnd)) }
+    }
 }
 
 @Composable
@@ -201,14 +230,21 @@ private fun AlbumsPage(vm: LibraryViewModel, onOpen: (String) -> Unit) {
     val albums by vm.albums.collectAsStateWithLifecycle()
     val list = albums ?: return LoadingBox()
     if (list.isEmpty()) return NoMusic()
+    val gridState = rememberLazyGridState()
+    val sections by rememberSectionIndex(list) { it.title }
+    val index = sections?.takeIf { list.size >= FAST_SCROLL_MIN && it.isUseful }
+    Box(Modifier.fillMaxSize()) {
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Adaptive(152.dp),
         contentPadding = PaddingValues(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().padding(end = if (index != null) FAST_SCROLL_WIDTH else 0.dp),
     ) {
         items(list, key = { it.key }) { album -> AlbumCard(album) { onOpen(album.key) } }
+    }
+    index?.let { FastScroller(it, onJump = gridState::scrollToItem, modifier = Modifier.align(Alignment.CenterEnd)) }
     }
 }
 
@@ -242,7 +278,14 @@ private fun ArtistsPage(vm: LibraryViewModel, onOpen: (String) -> Unit) {
     val artists by vm.artists.collectAsStateWithLifecycle()
     val list = artists ?: return LoadingBox()
     if (list.isEmpty()) return NoMusic()
-    LazyColumn(Modifier.fillMaxSize()) {
+    val listState = rememberLazyListState()
+    val sections by rememberSectionIndex(list) { it.name }
+    val index = sections?.takeIf { list.size >= FAST_SCROLL_MIN && it.isUseful }
+    Box(Modifier.fillMaxSize()) {
+    LazyColumn(
+        Modifier.fillMaxSize().padding(end = if (index != null) FAST_SCROLL_WIDTH else 0.dp),
+        state = listState,
+    ) {
         items(list, key = { it.key }) { artist ->
             ListRow(
                 title = artist.name ?: UNKNOWN_ARTIST,
@@ -254,10 +297,12 @@ private fun ArtistsPage(vm: LibraryViewModel, onOpen: (String) -> Unit) {
             )
         }
     }
+    index?.let { FastScroller(it, onJump = listState::scrollToItem, modifier = Modifier.align(Alignment.CenterEnd)) }
+    }
 }
 
 @Composable
-private fun FoldersPage(vm: LibraryViewModel, onOpen: (String) -> Unit) {
+private fun FoldersPage(vm: LibraryViewModel, onOpen: (String) -> Unit, onHide: (String) -> Unit) {
     val folders by vm.folders.collectAsStateWithLifecycle()
     val list = folders ?: return LoadingBox()
     if (list.isEmpty()) return NoMusic()
@@ -268,10 +313,33 @@ private fun FoldersPage(vm: LibraryViewModel, onOpen: (String) -> Unit) {
                 subtitle = "${folder.trackCount} bài · ${folder.path}",
                 leading = { Artwork(null, Modifier.size(48.dp), placeholderIcon = Icons.Default.Folder) },
                 onClick = { onOpen(folder.path) },
+                trailing = { FolderMenu { onHide(folder.path) } },
             )
         }
     }
 }
+
+@Composable
+private fun FolderMenu(onHide: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, "Tuỳ chọn") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text("Ẩn thư mục này") },
+                leadingIcon = { Icon(Icons.Default.FolderOff, contentDescription = null) },
+                onClick = {
+                    open = false
+                    onHide()
+                },
+            )
+        }
+    }
+}
+
+/** Chỉ hiện cột A–Z khi danh sách đủ dài để cần. */
+private const val FAST_SCROLL_MIN = 40
+private val FAST_SCROLL_WIDTH = 20.dp
 
 @Composable
 private fun NoMusic() = EmptyState(

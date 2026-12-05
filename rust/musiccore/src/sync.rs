@@ -10,7 +10,7 @@ use std::time::Instant;
 use rayon::prelude::*;
 use rusqlite::params;
 
-use crate::artwork::{folder_cover, store_embedded};
+use crate::artwork::{folder_cover, prune, store_embedded};
 use crate::clean::{dedupe_artists, meaningful, title_from_filename};
 use crate::db::MusicLibrary;
 use crate::error::CoreError;
@@ -38,6 +38,8 @@ pub struct SyncReport {
     pub updated: u32,
     pub removed: u32,
     pub unchanged: u32,
+    /// Bài không đổi nội dung nhưng MediaStore cấp id mới (URI phát nhạc đổi).
+    pub media_id_changed: u32,
     /// File đọc tag lỗi — vẫn được thêm vào thư viện bằng dữ liệu MediaStore.
     pub tag_failures: u32,
     pub elapsed_ms: u64,
@@ -106,6 +108,7 @@ impl MusicLibrary {
         }
         let removed: Vec<&String> = existing.keys().filter(|p| !seen.contains(*p)).collect();
         report.total = seen.len() as u32;
+        report.media_id_changed = id_only.len() as u32;
 
         // 3. Đọc tag + ảnh bìa song song (không giữ khoá DB trong lúc này).
         if !to_parse.is_empty() {
@@ -166,9 +169,27 @@ impl MusicLibrary {
             }
         }
         tx.commit()?;
+        drop(conn); // nhả khoá DB trước khi prune_artwork khoá lại
         report.removed = removed.len() as u32;
+        if report.removed > 0 || report.updated > 0 {
+            self.prune_artwork(art_dir)?;
+        }
         report.elapsed_ms = start.elapsed().as_millis() as u64;
         Ok(report)
+    }
+}
+
+impl MusicLibrary {
+    fn prune_artwork(&self, art_dir: &Path) -> Result<u32, CoreError> {
+        let referenced: HashSet<String> = {
+            let conn = self.conn();
+            let mut stmt = conn.prepare("SELECT DISTINCT artwork FROM tracks WHERE artwork IS NOT NULL")?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            rows.filter_map(Result::ok)
+                .filter_map(|p| Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned()))
+                .collect()
+        };
+        Ok(prune(art_dir, &referenced))
     }
 }
 

@@ -8,15 +8,18 @@ Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI 
 
 - `android/app` — package `dev.musicapp`:
   - `MusicApp`/`AppContainer`: DI thủ công (không dùng Hilt). Lấy qua `context.appContainer`.
-  - `data/MediaStoreScanner`: danh sách file từ MediaStore → `MediaStoreEntry`.
+  - `data/MediaStoreScanner`: danh sách file từ MediaStore → `MediaStoreEntry`, lọc theo `ScanSettings`.
+  - `data/LibrarySettings`: cài đặt quét (độ dài tối thiểu, thư mục ẩn) trong SharedPreferences; đổi → tự quét lại.
   - `data/LibraryRepository`: mọi lời gọi Rust (trên `Dispatchers.IO`), sync tăng dần, ContentObserver
-    tự quét lại (debounce 1,5 s). UI quan sát `version` và truy vấn lại khi nó tăng.
+    tự quét lại (debounce 1,5 s). UI quan sát `version` và truy vấn lại khi nó tăng — `version` chỉ tăng khi
+    sync thật sự đổi gì (thư viện lớn: mỗi lần tải lại ~100 ms). Log `Library` (logcat): thời gian sync, truy vấn ≥ 16 ms.
   - `player/PlayerController`: bọc `MediaController`; `PlayerState` (hàng đợi theo thứ tự phát, xáo trộn/lặp,
     hẹn giờ đọc từ session extras), thao tác hàng đợi. `Track.toMediaItem()`: `mediaId` = id bài trong DB,
     URI MediaStore, metadata từ tag Rust, extras `album_key`/`artist_key`.
   - `player/LibraryQueueStore`: cài `QueueStore` bằng lõi Rust; `MusicApp` cài `PlaybackHost` để service lấy nó.
   - `ui/`: `MusicAppRoot` (quyền, NavHost, mini player, `LocalTrackActions` cho menu ⋮ của bài),
-    `library/` (4 tab), `detail/` (album/nghệ sĩ/thư mục), `player/` (Đang phát, Hàng đợi kéo thả — `sh.calvin.reorderable`).
+    `library/` (4 tab, cột A–Z `components/FastScroller` khi ≥ 40 mục), `detail/` (album/nghệ sĩ/thư mục),
+    `player/` (Đang phát, Hàng đợi kéo thả — `sh.calvin.reorderable`), `settings/` (Cài đặt).
 - `android/playback` — `MusicService` (Media3 `MediaSessionService` + ExoPlayer), `PlayerConnection`, `PlaybackHost`
   (interface `QueueStore`, lệnh tuỳ chỉnh `PlaybackCommands`). Service lưu hàng đợi (debounce 400 ms + mỗi 15 s khi phát),
   khôi phục khi tạo lại và qua `onPlaybackResumption`, hẹn giờ tắt (phút + fade 5 s, hoặc hết bài), bỏ qua bài lỗi.
@@ -27,9 +30,14 @@ Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI 
   - `sync.rs`: so `(path, size, mtime)` với DB, chỉ đọc tag file mới/đổi (song song, rayon), xoá file mất.
     File đọc tag lỗi vẫn được thêm bằng dữ liệu MediaStore.
   - `artwork.rs`: ảnh nhúng lưu một lần theo hash nội dung (`filesDir/artwork`), fallback cover.jpg/folder.jpg.
+    Sau sync có xoá/cập nhật thì `prune` xoá ảnh không còn bài nào dùng.
+  - `clean.rs`: làm sạch metadata nhạc tải về — bỏ tag quảng cáo (NhacCuaTui.com, tên miền…), bỏ nghệ sĩ
+    lặp/cắt cụt, tên bài + số thứ tự từ tên file khi không có tag ("03 - Tên (320 Kbps)").
   - `db.rs`: SQLite (WAL). Album/nghệ sĩ/thư mục **không có bảng riêng** — GROUP BY trên `tracks`
     theo `album_key`/`artist_key`/`folder`. Sắp xếp theo cột `*_sort` (bỏ dấu + sắp xếp tự nhiên số).
   - `queue.rs`: bảng `queue_state`/`queue_items` (migration v4); `load_queue` bỏ bài đã mất khỏi thư viện.
+  - Migration v5 không đổi schema: đặt `modified_s = -1` để sync sau đọc lại tag mà giữ id bài.
+    Dùng cách này khi đổi logic đọc/làm sạch tag (đừng `DELETE FROM tracks`: mất id → mất hàng đợi đã lưu).
   - `text.rs`: `fold` (bỏ dấu, `đ`→`d`) và `sort_key` (fold + đệm số).
   - Xuất API qua UniFFI proc-macro (`#[uniffi::export]`, `uniffi::Record`, `uniffi::Object`).
 - `rust/uniffi-bindgen` — binary sinh binding.
@@ -44,8 +52,13 @@ cd rust; cargo test -p musiccore; cargo clippy -p musiccore -- -D warnings
 
 # Sinh nhạc mẫu (WAV có tag tiếng Việt) rồi đẩy lên emulator/máy + quét lại MediaStore
 cargo run -p musiccore --example make_fixtures -- <thư-mục-ra> 30
+# --tiny: file ~35 KB (1 kHz 8-bit), mỗi 12 bài một album — để thử 10.000+ bài (10k ≈ 350 MB)
+cargo run -p musiccore --release --example make_fixtures -- <thư-mục-ra> 10000 --tiny
 adb push <thư-mục-ra>\. /sdcard/Music/Phase0Test/
 adb shell content call --uri content://media/ --method scan_volume --arg external_primary
+
+# Benchmark lõi với thư viện lớn (mặc định 20.000 bài, ~5 phút vì phải tạo file)
+cargo test -p musiccore --release -- --ignored bench_large_library --nocapture
 
 # Build .so cho Android + sinh binding Kotlin (bắt buộc trước khi build Android, và sau mỗi lần đổi API Rust)
 powershell -File scripts/build-rust.ps1
@@ -79,6 +92,12 @@ $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
   màn chi tiết, mini player.
 - Giai đoạn 2 (xong): màn Đang phát (seekbar, xáo trộn/lặp), hàng đợi (kéo thả, xoá, phát tiếp theo/thêm vào hàng đợi),
   lưu & khôi phục hàng đợi + vị trí (kể cả sau force-stop), hẹn giờ tắt, menu ⋮ trên mỗi bài.
-- Còn nợ: cuộn nhanh A–Z, danh sách >10k bài nên phân trang (hiện tải hết một lần), tách nhiều nghệ sĩ ("feat.").
+- Giai đoạn 3 (đang làm, nhánh `phase-3-real-device`): thử máy thật Galaxy S24 FE (Android 17) với nhạc thật,
+  làm sạch metadata, dọn ảnh bìa mồ côi, màn Cài đặt (độ dài tối thiểu, ẩn thư mục), cột A–Z.
+  Số đo: máy thật mở lạnh 130–200 ms, sync ~5 ms/file mới. Emulator 10.000 bài: sync lần đầu 12,6 s,
+  mở lại (không đổi) ~70 ms MediaStore + 14–50 ms Rust, tải toàn bộ bài 90–230 ms (gồm UniFFI).
+  PC 20.000 bài: `tracks()` 65–110 ms, tìm kiếm 8–13 ms → chưa cần phân trang.
+- Còn nợ: tách nhiều nghệ sĩ ("feat.", ","); chưa đo độ mượt cuộn trên máy thật với thư viện lớn
+  (emulator không đo jank đáng tin).
   Khi đang xáo trộn: "Phát tiếp theo" không chắc phát ngay sau (thứ tự xáo trộn của ExoPlayer), kéo thả bị tắt,
   thứ tự xáo trộn không được lưu (khôi phục sẽ xáo lại). Hàng đợi rất dài được dựng lại toàn bộ mỗi lần timeline đổi.

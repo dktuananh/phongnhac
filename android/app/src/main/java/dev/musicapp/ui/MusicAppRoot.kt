@@ -55,6 +55,7 @@ import dev.musicapp.ui.components.LocalTrackActions
 import dev.musicapp.ui.components.TrackActions
 import dev.musicapp.ui.player.NowPlayingScreen
 import dev.musicapp.ui.player.QueueScreen
+import dev.musicapp.ui.settings.SettingsScreen
 import dev.musicapp.ui.detail.DetailScreen
 import dev.musicapp.ui.detail.DetailSource
 import dev.musicapp.ui.library.LibraryScreen
@@ -66,6 +67,7 @@ private object Routes {
     const val FOLDER = "folder/{key}"
     const val PLAYER = "player"
     const val QUEUE = "queue"
+    const val SETTINGS = "settings"
 
     fun album(key: String) = "album/${Uri.encode(key)}"
     fun artist(key: String) = "artist/${Uri.encode(key)}"
@@ -122,6 +124,7 @@ fun MusicAppRoot(container: AppContainer) {
                         onOpenAlbum = { nav.navigate(Routes.album(it)) },
                         onOpenArtist = { nav.navigate(Routes.artist(it)) },
                         onOpenFolder = { nav.navigate(Routes.folder(it)) },
+                        onOpenSettings = { nav.navigate(Routes.SETTINGS) },
                     )
                 }
                 composable(Routes.ALBUM, keyArg) { entry ->
@@ -141,6 +144,9 @@ fun MusicAppRoot(container: AppContainer) {
                         onOpenAlbum = { nav.navigate(Routes.album(it)) },
                         onOpenArtist = { nav.navigate(Routes.artist(it)) },
                     )
+                }
+                composable(Routes.SETTINGS) {
+                    SettingsScreen(container, onBack = { nav.popBackStack() })
                 }
                 composable(Routes.QUEUE) {
                     QueueScreen(container.player, onBack = { nav.popBackStack() })

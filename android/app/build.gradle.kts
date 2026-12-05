@@ -16,7 +16,7 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = 1
-        versionName = "0.2.0-phase2"
+        versionName = "0.3.0-dev"
         ndk {
             // arm64 cho máy thật, x86_64 cho emulator.
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -44,6 +44,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

@@ -116,6 +116,11 @@ fn sync_is_incremental() {
     // Không đổi gì → không đọc lại file nào.
     let r2 = lib.sync_impl(vec![entry(1, &a, 10), entry(2, &b, 10)], &dir.art_dir(), None).unwrap();
     assert_eq!((r2.added, r2.updated, r2.removed, r2.unchanged), (0, 0, 0, 2));
+    assert_eq!(r2.media_id_changed, 0);
+
+    // MediaStore cấp id mới cho b (vd quét lại thẻ nhớ) → chỉ cập nhật id.
+    let r2b = lib.sync_impl(vec![entry(1, &a, 10), entry(9, &b, 10)], &dir.art_dir(), None).unwrap();
+    assert_eq!((r2b.updated, r2b.unchanged, r2b.media_id_changed), (0, 2, 1));
 
     // a đổi mtime + tag; b bị xoá.
     write_song(&a, &Song { title: "A mới", artist: "X", album: Some("Al"), track: 1, picture: None });
@@ -290,4 +295,76 @@ fn cleans_junk_tags_and_filename_titles() {
     let t = tracks.iter().find(|t| t.media_id == 2).unwrap();
     assert_eq!(t.title, "Bài Ca Tôm Cá");
     assert_eq!(t.track_number, Some(3));
+}
+
+/// Đo hiệu năng với thư viện lớn. Chạy tay:
+/// `cargo test -p musiccore --release -- --ignored bench_large_library --nocapture`
+/// (BENCH_TRACKS=20000 để đổi số bài).
+#[test]
+#[ignore]
+fn bench_large_library() {
+    use std::time::Instant;
+    let n: usize = std::env::var("BENCH_TRACKS").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000);
+    let dir = TestDir::new("bench");
+    let lib = dir.library();
+    let artists = ["Sơn Tùng M-TP", "Mỹ Tâm", "Đen Vâu", "Hà Anh Tuấn", "Vũ.", "Hoàng Dũng", "Bích Phương"];
+    let words = ["Nắng", "Mưa", "Gió", "Biển", "Trăng", "Hoa", "Đêm", "Phố", "Em", "Anh"];
+
+    let t = Instant::now();
+    let mut entries = Vec::with_capacity(n);
+    for i in 0..n {
+        let artist = artists[i % artists.len()];
+        let album = format!("Album {} {}", words[(i / 12) % words.len()], i / 12);
+        let path = dir.path(&format!("Music/{}/{album}/{:02} - bai {i}.wav", artist, i % 12 + 1));
+        let title = format!("{} {} {i}", words[i % words.len()], words[(i / 7) % words.len()]);
+        write_song(&path, &Song { title: &title, artist, album: Some(&album), track: (i % 12 + 1) as u32, picture: None });
+        entries.push(entry(i as i64 + 1, &path, 1));
+    }
+    eprintln!("tạo {n} file: {:?}", t.elapsed());
+
+    let t = Instant::now();
+    let r = lib.sync_impl(entries.clone(), &dir.art_dir(), None).unwrap();
+    eprintln!("sync lần đầu: {:?} (added={}, fail={})", t.elapsed(), r.added, r.tag_failures);
+    let t = Instant::now();
+    lib.sync_impl(entries, &dir.art_dir(), None).unwrap();
+    eprintln!("sync không đổi: {:?}", t.elapsed());
+
+    let time = |label: &str, f: &dyn Fn() -> usize| {
+        let t = Instant::now();
+        let rows = f();
+        eprintln!("{label}: {:?} ({rows} dòng)", t.elapsed());
+    };
+    time("tracks(Title)", &|| lib.tracks(TrackSort::Title).unwrap().len());
+    time("tracks(Artist)", &|| lib.tracks(TrackSort::Artist).unwrap().len());
+    time("albums", &|| lib.albums().unwrap().len());
+    time("artists", &|| lib.artists().unwrap().len());
+    time("folders", &|| lib.folders().unwrap().len());
+    time("search(\"nang\")", &|| lib.search("nang".into(), 200).unwrap().len());
+    time("search(\"bien trang 1\")", &|| lib.search("bien trang 1".into(), 200).unwrap().len());
+    let key = lib.albums().unwrap()[0].key.clone();
+    time("album_tracks", &|| lib.album_tracks(key.clone()).unwrap().len());
+    let artist_key = lib.artists().unwrap()[0].key.clone();
+    time("artist_tracks", &|| lib.artist_tracks(artist_key.clone()).unwrap().len());
+}
+
+#[test]
+fn unused_artwork_is_pruned() {
+    let dir = TestDir::new("prune");
+    let lib = dir.library();
+    let a = dir.path("Music/A/a.wav");
+    let b = dir.path("Music/B/b.wav");
+    let (pa, pb) = (b"art-a".to_vec(), b"art-b".to_vec());
+    write_song(&a, &Song { title: "A", artist: "X", album: Some("A"), track: 1, picture: Some(&pa) });
+    write_song(&b, &Song { title: "B", artist: "Y", album: Some("B"), track: 1, picture: Some(&pb) });
+    lib.sync_impl(vec![entry(1, &a, 1), entry(2, &b, 1)], &dir.art_dir(), None).unwrap();
+    let count = || std::fs::read_dir(dir.art_dir()).unwrap().count();
+    assert_eq!(count(), 2);
+
+    // Một file tạm sót lại từ lần ghi dở cũng bị dọn.
+    std::fs::write(dir.art_dir().join("dead.0.tmp"), b"x").unwrap();
+    // b bị xoá → ảnh của b không còn ai dùng.
+    lib.sync_impl(vec![entry(1, &a, 1)], &dir.art_dir(), None).unwrap();
+    assert_eq!(count(), 1);
+    let left = lib.tracks(TrackSort::Title).unwrap()[0].artwork.clone().unwrap();
+    assert!(Path::new(&left).exists());
 }

@@ -3,6 +3,7 @@ package dev.musicapp
 import android.app.Application
 import android.content.Context
 import dev.musicapp.data.LibraryRepository
+import dev.musicapp.data.LibrarySettings
 import dev.musicapp.playback.PlaybackHost
 import dev.musicapp.playback.QueueStore
 import dev.musicapp.player.LibraryQueueStore
@@ -26,7 +27,8 @@ class MusicApp : Application(), PlaybackHost {
 /** DI thủ công — đủ cho một người làm; đổi sang Hilt khi số phụ thuộc tăng nhiều. */
 class AppContainer(app: Application) {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    val library = LibraryRepository(app, appScope)
+    val settings = LibrarySettings(app)
+    val library = LibraryRepository(app, appScope, settings)
     val queueStore = LibraryQueueStore(library)
     val player = PlayerController(app, appScope)
 }
