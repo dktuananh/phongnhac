@@ -2,24 +2,55 @@ package dev.musicapp.playback
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Bundle
+import android.util.Log
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
- * Service phát nhạc chạy nền. Media3 tự lo: foreground notification,
- * màn hình khoá, nút tai nghe/Bluetooth, audio focus.
+ * Service phát nhạc chạy nền. Media3 tự lo: foreground notification, màn hình khoá,
+ * nút tai nghe/Bluetooth, audio focus. Service còn:
+ * - lưu hàng đợi + vị trí (qua [QueueStore]) và khôi phục khi tạo lại / khi hệ thống yêu cầu tiếp tục phát,
+ * - hẹn giờ tắt (lệnh [PlaybackCommands.SET_SLEEP_TIMER]),
+ * - tự bỏ qua bài lỗi (file bị xoá/hỏng).
  */
+@OptIn(UnstableApi::class) // pauseAtEndOfMediaItems
 class MusicService : MediaSessionService() {
 
     private var session: MediaSession? = null
+    private lateinit var player: ExoPlayer
+    private lateinit var store: QueueStore
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private var saveJob: Job? = null
+    private var positionTicker: Job? = null
+    private var sleepJob: Job? = null
+    private var restored = false
 
     override fun onCreate() {
         super.onCreate()
-        val player = ExoPlayer.Builder(this)
+        store = (application as PlaybackHost).queueStore
+        player = ExoPlayer.Builder(this)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -30,8 +61,9 @@ class MusicService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true) // dừng khi rút tai nghe
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+        player.addListener(playerListener)
 
-        val builder = MediaSession.Builder(this, player)
+        val builder = MediaSession.Builder(this, player).setCallback(SessionCallback())
         packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
             builder.setSessionActivity(
                 PendingIntent.getActivity(
@@ -41,26 +73,226 @@ class MusicService : MediaSessionService() {
             )
         }
         session = builder.build()
+
+        // Khôi phục hàng đợi lần trước (tạm dừng, chưa phát) để UI hiện lại bài đang nghe.
+        scope.launch {
+            val queue = runCatching { store.restore() }.getOrNull()
+            if (queue != null && player.mediaItemCount == 0) {
+                player.setMediaItems(queue.items, queue.index, queue.positionMs)
+                player.shuffleModeEnabled = queue.shuffle
+                player.repeatMode = queue.repeatMode
+                player.prepare()
+            }
+            restored = true
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = session?.player
+        saveNow(full = false)
         // Vuốt app khỏi recent khi không phát nhạc → dừng service.
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0 ||
-            player.playbackState == Player.STATE_ENDED
-        ) {
+        if (!player.playWhenReady || player.mediaItemCount == 0 || player.playbackState == Player.STATE_ENDED) {
             stopSelf()
         }
     }
 
     override fun onDestroy() {
+        saveNow(full = false)
         session?.run {
             player.release()
             release()
         }
         session = null
+        scope.cancel()
         super.onDestroy()
+    }
+
+    // ---------- Lưu hàng đợi ----------
+
+    private val playerListener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (!restored) return
+            when {
+                events.containsAny(
+                    Player.EVENT_TIMELINE_CHANGED,
+                    Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+                    Player.EVENT_REPEAT_MODE_CHANGED,
+                ) -> scheduleSave(full = true)
+                events.containsAny(
+                    Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    Player.EVENT_IS_PLAYING_CHANGED,
+                    Player.EVENT_POSITION_DISCONTINUITY,
+                ) -> scheduleSave(full = false)
+            }
+            if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) updatePositionTicker()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            Log.w(TAG, "Lỗi phát bài ${player.currentMediaItem?.mediaId}: ${error.errorCodeName}")
+            // File bị xoá/hỏng: chuyển sang bài kế tiếp thay vì dừng hẳn.
+            if (player.hasNextMediaItem()) {
+                player.seekToNextMediaItem()
+                player.prepare()
+                player.play()
+            }
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                // Hẹn giờ "hết bài này" đã dừng xong.
+                clearSleepTimer()
+            }
+        }
+    }
+
+    /** Gộp nhiều sự kiện liên tiếp thành một lần lưu; lưu đầy đủ nếu có bất kỳ sự kiện nào cần. */
+    private fun scheduleSave(full: Boolean) {
+        pendingFull = pendingFull || full
+        saveJob?.cancel()
+        saveJob = scope.launch {
+            delay(400)
+            val needFull = pendingFull
+            pendingFull = false
+            saveNow(needFull)
+        }
+    }
+    private var pendingFull = false
+
+    private fun saveNow(full: Boolean) {
+        if (!restored) return
+        val index = player.currentMediaItemIndex
+        val position = player.currentPosition
+        if (full) {
+            val snapshot = QueueSnapshot(
+                mediaIds = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId },
+                index = index,
+                positionMs = position,
+                shuffle = player.shuffleModeEnabled,
+                repeatMode = player.repeatMode,
+            )
+            scope.launch { persist { store.save(snapshot) } }
+        } else {
+            scope.launch { persist { store.savePosition(index, position) } }
+        }
+    }
+
+    private suspend fun persist(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(TAG, "Không lưu được hàng đợi", e)
+        }
+    }
+
+    private fun updatePositionTicker() {
+        positionTicker?.cancel()
+        if (!player.isPlaying) return
+        positionTicker = scope.launch {
+            while (isActive) {
+                delay(15_000)
+                saveNow(full = false)
+            }
+        }
+    }
+
+    // ---------- Hẹn giờ tắt ----------
+
+    private fun setSleepTimer(minutes: Int, endOfTrack: Boolean) {
+        sleepJob?.cancel()
+        player.pauseAtEndOfMediaItems = false
+        when {
+            endOfTrack -> {
+                player.pauseAtEndOfMediaItems = true
+                publishSleepState(endMs = 0, endOfTrack = true)
+            }
+            minutes > 0 -> {
+                val endMs = System.currentTimeMillis() + minutes * 60_000L
+                publishSleepState(endMs, endOfTrack = false)
+                sleepJob = scope.launch {
+                    delay(minutes * 60_000L - FADE_MS)
+                    fadeOutAndPause()
+                    clearSleepTimer()
+                }
+            }
+            else -> publishSleepState(endMs = 0, endOfTrack = false)
+        }
+    }
+
+    private fun clearSleepTimer() {
+        sleepJob?.cancel()
+        sleepJob = null
+        player.pauseAtEndOfMediaItems = false
+        publishSleepState(endMs = 0, endOfTrack = false)
+    }
+
+    private suspend fun fadeOutAndPause() {
+        val steps = 20
+        for (i in steps downTo 1) {
+            player.volume = i / steps.toFloat()
+            delay(FADE_MS / steps)
+        }
+        player.pause()
+        player.volume = 1f
+    }
+
+    private fun publishSleepState(endMs: Long, endOfTrack: Boolean) {
+        session?.setSessionExtras(
+            Bundle().apply {
+                putLong(PlaybackCommands.EXTRA_SLEEP_END_MS, endMs)
+                putBoolean(PlaybackCommands.EXTRA_SLEEP_END_OF_TRACK, endOfTrack)
+            }
+        )
+    }
+
+    // ---------- Session callback ----------
+
+    private inner class SessionCallback : MediaSession.Callback {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult {
+            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                .add(SessionCommand(PlaybackCommands.SET_SLEEP_TIMER, Bundle.EMPTY))
+                .build()
+            return MediaSession.ConnectionResult.accept(
+                commands,
+                MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS,
+            )
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            if (customCommand.customAction == PlaybackCommands.SET_SLEEP_TIMER) {
+                setSleepTimer(
+                    minutes = args.getInt(PlaybackCommands.ARG_MINUTES, 0),
+                    endOfTrack = args.getBoolean(PlaybackCommands.ARG_END_OF_TRACK, false),
+                )
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            return super.onCustomCommand(session, controller, customCommand, args)
+        }
+
+        /** Hệ thống (nút Bluetooth, bảng điều khiển media) yêu cầu tiếp tục phát khi hàng đợi trống. */
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            isForPlayback: Boolean,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
+            val queue = store.restore() ?: throw UnsupportedOperationException("Không có hàng đợi đã lưu")
+            player.shuffleModeEnabled = queue.shuffle
+            player.repeatMode = queue.repeatMode
+            MediaSession.MediaItemsWithStartPosition(queue.items, queue.index, queue.positionMs)
+        }
+    }
+
+    private companion object {
+        const val TAG = "MusicService"
+        const val FADE_MS = 5_000L
     }
 }

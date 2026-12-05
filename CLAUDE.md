@@ -11,9 +11,16 @@ Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI 
   - `data/MediaStoreScanner`: danh sách file từ MediaStore → `MediaStoreEntry`.
   - `data/LibraryRepository`: mọi lời gọi Rust (trên `Dispatchers.IO`), sync tăng dần, ContentObserver
     tự quét lại (debounce 1,5 s). UI quan sát `version` và truy vấn lại khi nó tăng.
-  - `player/PlayerController`: bọc `MediaController`; `Track.toMediaItem()` (URI MediaStore + metadata từ tag Rust).
-  - `ui/`: `MusicAppRoot` (quyền, NavHost, mini player), `library/` (4 tab), `detail/` (album/nghệ sĩ/thư mục).
-- `android/playback` — `MusicService` (Media3 `MediaSessionService` + ExoPlayer), `PlayerConnection`.
+  - `player/PlayerController`: bọc `MediaController`; `PlayerState` (hàng đợi theo thứ tự phát, xáo trộn/lặp,
+    hẹn giờ đọc từ session extras), thao tác hàng đợi. `Track.toMediaItem()`: `mediaId` = id bài trong DB,
+    URI MediaStore, metadata từ tag Rust, extras `album_key`/`artist_key`.
+  - `player/LibraryQueueStore`: cài `QueueStore` bằng lõi Rust; `MusicApp` cài `PlaybackHost` để service lấy nó.
+  - `ui/`: `MusicAppRoot` (quyền, NavHost, mini player, `LocalTrackActions` cho menu ⋮ của bài),
+    `library/` (4 tab), `detail/` (album/nghệ sĩ/thư mục), `player/` (Đang phát, Hàng đợi kéo thả — `sh.calvin.reorderable`).
+- `android/playback` — `MusicService` (Media3 `MediaSessionService` + ExoPlayer), `PlayerConnection`, `PlaybackHost`
+  (interface `QueueStore`, lệnh tuỳ chỉnh `PlaybackCommands`). Service lưu hàng đợi (debounce 400 ms + mỗi 15 s khi phát),
+  khôi phục khi tạo lại và qua `onPlaybackResumption`, hẹn giờ tắt (phút + fade 5 s, hoặc hết bài), bỏ qua bài lỗi.
+  Module này không phụ thuộc Rust.
   **Mọi thứ về phát nhạc nằm ở đây, bằng Kotlin/Media3. Không đưa phát nhạc vào Rust.**
 - `android/core-rust` — module Android chứa `.so` và binding Kotlin sinh tự động (package `dev.musicapp.core`).
 - `rust/musiccore` — lõi thư viện:
@@ -22,6 +29,7 @@ Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI 
   - `artwork.rs`: ảnh nhúng lưu một lần theo hash nội dung (`filesDir/artwork`), fallback cover.jpg/folder.jpg.
   - `db.rs`: SQLite (WAL). Album/nghệ sĩ/thư mục **không có bảng riêng** — GROUP BY trên `tracks`
     theo `album_key`/`artist_key`/`folder`. Sắp xếp theo cột `*_sort` (bỏ dấu + sắp xếp tự nhiên số).
+  - `queue.rs`: bảng `queue_state`/`queue_items` (migration v4); `load_queue` bỏ bài đã mất khỏi thư viện.
   - `text.rs`: `fold` (bỏ dấu, `đ`→`d`) và `sort_key` (fold + đệm số).
   - Xuất API qua UniFFI proc-macro (`#[uniffi::export]`, `uniffi::Record`, `uniffi::Object`).
 - `rust/uniffi-bindgen` — binary sinh binding.
@@ -69,6 +77,8 @@ $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
   `MediaMetadataRetriever` 269 ms/file. MediaStore không đọc tag WAV → thông tin bài lấy từ tag Rust.
 - Giai đoạn 1 (xong): sync tăng dần + tự quét lại, ảnh bìa, tab Bài hát (4 kiểu sắp xếp)/Album/Nghệ sĩ/Thư mục,
   màn chi tiết, mini player.
-- Tiếp theo — Giai đoạn 2 (phát nhạc): màn hình Đang phát đầy đủ (seekbar), hàng đợi (xem/kéo thả/phát tiếp theo),
-  xáo trộn/lặp, lưu & khôi phục hàng đợi + vị trí, hẹn giờ tắt.
+- Giai đoạn 2 (xong): màn Đang phát (seekbar, xáo trộn/lặp), hàng đợi (kéo thả, xoá, phát tiếp theo/thêm vào hàng đợi),
+  lưu & khôi phục hàng đợi + vị trí (kể cả sau force-stop), hẹn giờ tắt, menu ⋮ trên mỗi bài.
 - Còn nợ: cuộn nhanh A–Z, danh sách >10k bài nên phân trang (hiện tải hết một lần), tách nhiều nghệ sĩ ("feat.").
+  Khi đang xáo trộn: "Phát tiếp theo" không chắc phát ngay sau (thứ tự xáo trộn của ExoPlayer), kéo thả bị tắt,
+  thứ tự xáo trộn không được lưu (khôi phục sẽ xáo lại). Hàng đợi rất dài được dựng lại toàn bộ mỗi lần timeline đổi.

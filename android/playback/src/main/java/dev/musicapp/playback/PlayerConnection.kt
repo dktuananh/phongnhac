@@ -8,8 +8,10 @@ import kotlinx.coroutines.guava.await
 
 object PlayerConnection {
     /** Kết nối tới [MusicService]. Gọi trên main thread; nhớ `release()` khi xong. */
-    suspend fun connect(context: Context): MediaController {
+    suspend fun connect(context: Context, listener: MediaController.Listener? = null): MediaController {
         val token = SessionToken(context, ComponentName(context, MusicService::class.java))
-        return MediaController.Builder(context, token).buildAsync().await()
+        val builder = MediaController.Builder(context, token)
+        if (listener != null) builder.setListener(listener)
+        return builder.buildAsync().await()
     }
 }

@@ -3,12 +3,15 @@ package dev.musicapp
 import android.app.Application
 import android.content.Context
 import dev.musicapp.data.LibraryRepository
+import dev.musicapp.playback.PlaybackHost
+import dev.musicapp.playback.QueueStore
+import dev.musicapp.player.LibraryQueueStore
 import dev.musicapp.player.PlayerController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
-class MusicApp : Application() {
+class MusicApp : Application(), PlaybackHost {
     lateinit var container: AppContainer
         private set
 
@@ -16,12 +19,15 @@ class MusicApp : Application() {
         super.onCreate()
         container = AppContainer(this)
     }
+
+    override val queueStore: QueueStore get() = container.queueStore
 }
 
 /** DI thủ công — đủ cho một người làm; đổi sang Hilt khi số phụ thuộc tăng nhiều. */
 class AppContainer(app: Application) {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val library = LibraryRepository(app, appScope)
+    val queueStore = LibraryQueueStore(library)
     val player = PlayerController(app, appScope)
 }
 

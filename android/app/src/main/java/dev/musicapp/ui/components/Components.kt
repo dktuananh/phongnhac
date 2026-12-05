@@ -13,12 +13,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,6 +44,16 @@ import java.io.File
 
 const val UNKNOWN_ARTIST = "Nghệ sĩ không rõ"
 const val UNKNOWN_ALBUM = "Album không rõ"
+
+/** Hành động trên một bài (menu ⋮). Cung cấp ở gốc UI qua [LocalTrackActions]. */
+class TrackActions(
+    val playNext: (Track) -> Unit,
+    val addToQueue: (Track) -> Unit,
+    val openAlbum: (Track) -> Unit,
+    val openArtist: (Track) -> Unit,
+)
+
+val LocalTrackActions = staticCompositionLocalOf<TrackActions?> { null }
 
 /** Ảnh bìa; `model` là đường dẫn file (String), File hoặc Uri. Không có ảnh → biểu tượng nốt nhạc. */
 @Composable
@@ -83,7 +102,7 @@ fun TrackRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showArtwork) {
@@ -118,6 +137,31 @@ fun TrackRow(
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        LocalTrackActions.current?.let { TrackMenu(track, it) }
+    }
+}
+
+@Composable
+private fun TrackMenu(track: Track, actions: TrackActions) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, "Tuỳ chọn") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            listOf(
+                "Phát tiếp theo" to actions.playNext,
+                "Thêm vào hàng đợi" to actions.addToQueue,
+                "Đi tới album" to actions.openAlbum,
+                "Đi tới nghệ sĩ" to actions.openArtist,
+            ).forEach { (label, action) ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    onClick = {
+                        open = false
+                        action(track)
+                    },
+                )
+            }
+        }
     }
 }
 

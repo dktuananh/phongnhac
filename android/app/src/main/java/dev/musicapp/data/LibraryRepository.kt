@@ -9,6 +9,7 @@ import dev.musicapp.core.AlbumSummary
 import dev.musicapp.core.ArtistSummary
 import dev.musicapp.core.FolderSummary
 import dev.musicapp.core.MusicLibrary
+import dev.musicapp.core.QueueState
 import dev.musicapp.core.ScanListener
 import dev.musicapp.core.SyncReport
 import dev.musicapp.core.Track
@@ -131,4 +132,11 @@ class LibraryRepository(
     suspend fun albumTracks(key: String): List<Track> = query { albumTracks(key) }
     suspend fun artistTracks(key: String): List<Track> = query { artistTracks(key) }
     suspend fun folderTracks(path: String): List<Track> = query { folderTracks(path) }
+    suspend fun tracksByIds(ids: List<Long>): List<Track> = query { tracksByIds(ids) }
+
+    // Hàng đợi phát (MusicService lưu/khôi phục qua QueueStore).
+    suspend fun saveQueue(state: QueueState) = query { saveQueue(state) }
+    suspend fun saveQueuePosition(index: Int, positionMs: Long) =
+        query { saveQueuePosition(index.coerceAtLeast(0).toUInt(), positionMs.coerceAtLeast(0).toULong()) }
+    suspend fun loadQueue(): QueueState? = query { loadQueue() }
 }
