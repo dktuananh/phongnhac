@@ -368,3 +368,171 @@ fn unused_artwork_is_pruned() {
     let left = lib.tracks(TrackSort::Title).unwrap()[0].artwork.clone().unwrap();
     assert!(Path::new(&left).exists());
 }
+
+/// Thư viện nhỏ 4 bài để thử playlist/yêu thích/lịch sử. Trả về (thư mục, thư viện, id theo tên bài).
+fn small_library(name: &str) -> (TestDir, Arc<MusicLibrary>, std::collections::HashMap<String, i64>) {
+    let dir = TestDir::new(name);
+    let lib = dir.library();
+    let songs = [
+        ("Music/A/01 Một.wav", "Một", "Sơn Tùng M-TP feat. Snoop Dogg", Some("Album A")),
+        ("Music/A/02 Hai.wav", "Hai", "Sơn Tùng M-TP", Some("Album A")),
+        ("Music/B/Ba.wav", "Ba", "Đen ft MIN", Some("Bài Hát Hay")),
+        ("Music/B/Bốn.wav", "Bốn", "", None),
+    ];
+    let mut entries = Vec::new();
+    for (i, (rel, title, artist, album)) in songs.iter().enumerate() {
+        let p = dir.path(rel);
+        write_song(&p, &Song { title, artist, album: *album, track: 0, picture: None });
+        entries.push(entry(i as i64 + 1, &p, 1));
+    }
+    lib.sync_impl(entries, &dir.art_dir(), None).unwrap();
+    let ids = lib.tracks(TrackSort::Title).unwrap().into_iter().map(|t| (t.title, t.id)).collect();
+    (dir, lib, ids)
+}
+
+#[test]
+fn artists_are_split_into_separate_entries() {
+    let (_dir, lib, ids) = small_library("split");
+    let artists = lib.artists().unwrap();
+    let names: Vec<_> = artists.iter().map(|a| a.name.clone()).collect();
+    assert_eq!(
+        names,
+        vec![Some("Đen".into()), Some("MIN".into()), Some("Snoop Dogg".into()), Some("Sơn Tùng M-TP".into()), None]
+    );
+    let son_tung = artists.iter().find(|a| a.name.as_deref() == Some("Sơn Tùng M-TP")).unwrap();
+    assert_eq!(son_tung.track_count, 2);
+    assert_eq!(lib.artist_tracks(son_tung.key.clone()).unwrap().len(), 2);
+    let snoop = artists.iter().find(|a| a.name.as_deref() == Some("Snoop Dogg")).unwrap();
+    assert_eq!(lib.artist_tracks(snoop.key.clone()).unwrap()[0].id, ids["Một"]);
+    assert_eq!(lib.artist_name(snoop.key.clone()).unwrap().as_deref(), Some("Snoop Dogg"));
+    assert_eq!(lib.artist_name("khong-co".into()).unwrap(), None);
+    // artist_key của bài = nghệ sĩ chính → "Đi tới nghệ sĩ" mở đúng trang.
+    let mot = lib.tracks_by_ids(vec![ids["Một"]]).unwrap();
+    assert_eq!(mot[0].artist_key, son_tung.key);
+    assert_eq!(mot[0].artist.as_deref(), Some("Sơn Tùng M-TP feat. Snoop Dogg"));
+}
+
+#[test]
+fn search_all_finds_tracks_albums_and_artists() {
+    let (_dir, lib, _ids) = small_library("search_all");
+    let r = lib.search_all("son tung".into(), 20).unwrap();
+    assert_eq!(r.tracks.len(), 2);
+    assert_eq!(r.artists.len(), 1);
+    assert_eq!(r.albums.len(), 1); // Album A (nghệ sĩ album = Sơn Tùng)
+    let r = lib.search_all("bai hat".into(), 20).unwrap();
+    assert_eq!(r.albums.len(), 1);
+    assert_eq!(r.albums[0].title.as_deref(), Some("Bài Hát Hay"));
+    assert!(r.artists.is_empty());
+    let r = lib.search_all("min".into(), 20).unwrap();
+    assert_eq!(r.artists[0].name.as_deref(), Some("MIN"));
+    assert!(lib.search_all("  ".into(), 20).unwrap().tracks.is_empty());
+}
+
+#[test]
+fn playlists_add_move_remove_and_survive_rescan() {
+    let (dir, lib, ids) = small_library("playlists");
+    let id = lib.create_playlist("  Chạy bộ ".into()).unwrap();
+    assert_eq!(lib.add_to_playlist(id, vec![ids["Ba"], ids["Một"], ids["Ba"]]).unwrap(), 2);
+    assert_eq!(lib.add_to_playlist(id, vec![ids["Một"], ids["Hai"]]).unwrap(), 1);
+    let titles = |lib: &MusicLibrary| -> Vec<String> {
+        lib.playlist_items(id).unwrap().into_iter().map(|i| i.track.title).collect()
+    };
+    assert_eq!(titles(&lib), ["Ba", "Một", "Hai"]);
+    lib.move_in_playlist(id, 2, 0).unwrap();
+    assert_eq!(titles(&lib), ["Hai", "Ba", "Một"]);
+    lib.remove_from_playlist(id, 1).unwrap();
+    assert_eq!(titles(&lib), ["Hai", "Một"]);
+
+    let summary = &lib.playlists().unwrap()[0];
+    assert_eq!(summary.name, "Chạy bộ");
+    assert_eq!(summary.track_count, 2);
+
+    // Bài "Hai" biến mất (thẻ nhớ rút ra) rồi quay lại với id mới: playlist vẫn giữ.
+    let all: Vec<_> = lib.tracks(TrackSort::Title).unwrap();
+    let keep: Vec<_> = all
+        .iter()
+        .filter(|t| t.title != "Hai")
+        .map(|t| entry(t.media_id, Path::new(&t.path), 1))
+        .collect();
+    lib.sync_impl(keep.clone(), &dir.art_dir(), None).unwrap();
+    assert_eq!(titles(&lib), ["Một"]);
+    assert_eq!(lib.playlists().unwrap()[0].track_count, 1);
+    let hai = all.iter().find(|t| t.title == "Hai").unwrap();
+    let mut back = keep;
+    back.push(entry(99, Path::new(&hai.path), 1));
+    lib.sync_impl(back, &dir.art_dir(), None).unwrap();
+    assert_eq!(titles(&lib), ["Hai", "Một"]);
+
+    lib.rename_playlist(id, "Đi bộ".into()).unwrap();
+    assert_eq!(lib.playlists().unwrap()[0].name, "Đi bộ");
+    lib.delete_playlist(id).unwrap();
+    assert!(lib.playlists().unwrap().is_empty());
+}
+
+#[test]
+fn favorites_and_play_history() {
+    let (_dir, lib, ids) = small_library("history");
+    lib.set_favorite(ids["Hai"], true).unwrap();
+    lib.set_favorite(ids["Ba"], true).unwrap();
+    lib.set_favorite(ids["Ba"], true).unwrap();
+    lib.set_favorite(ids["Hai"], false).unwrap();
+    assert_eq!(lib.favorite_ids().unwrap(), vec![ids["Ba"]]);
+    assert_eq!(lib.favorite_tracks().unwrap()[0].title, "Ba");
+
+    for t in ["Một", "Ba", "Một", "Hai", "Một", "Ba"] {
+        lib.record_play(ids[t]).unwrap();
+    }
+    let recent: Vec<_> = lib.recent_tracks(10).unwrap().into_iter().map(|t| t.title).collect();
+    assert_eq!(recent, ["Ba", "Một", "Hai"]);
+    let most: Vec<_> = lib.most_played(10).unwrap().into_iter().map(|t| t.title).collect();
+    assert_eq!(most, ["Một", "Ba"]); // "Hai" mới nghe 1 lần
+    assert_eq!(lib.play_count(ids["Một"]).unwrap(), 3);
+    lib.clear_history().unwrap();
+    assert!(lib.recent_tracks(10).unwrap().is_empty());
+}
+
+#[test]
+fn m3u_export_and_import() {
+    let (dir, lib, ids) = small_library("m3u");
+    let id = lib.create_playlist("Gốc".into()).unwrap();
+    lib.add_to_playlist(id, vec![ids["Ba"], ids["Một"]]).unwrap();
+    let text = lib.export_m3u(id).unwrap();
+    assert!(text.starts_with("#EXTM3U\n#EXTINF:"));
+    assert!(text.contains(",Đen ft MIN - Ba\n"));
+
+    // Nhập lại: đường dẫn tuyệt đối khớp ngay.
+    let r = lib.import_m3u("Bản sao".into(), text, String::new()).unwrap();
+    assert_eq!(r.matched, 2);
+    assert!(r.missing.is_empty());
+
+    // File từ máy khác: đường dẫn tương đối, kiểu Windows, tên file, và một dòng không có.
+    let base = dir.path("Music").to_string_lossy().replace('\\', "/");
+    let foreign = "\u{feff}#EXTM3U\r\nB\\Ba.wav\r\nC:\\Users\\x\\Music\\02 Hai.wav\r\n./A/01 Một.wav\r\nkhong-co.mp3\r\n";
+    let r = lib.import_m3u("Ngoài".into(), foreign.into(), base).unwrap();
+    assert_eq!(r.matched, 3);
+    assert_eq!(r.missing, vec!["khong-co.mp3".to_string()]);
+    let titles: Vec<_> = lib.playlist_items(r.playlist_id).unwrap().into_iter().map(|i| i.track.title).collect();
+    assert_eq!(titles, ["Ba", "Hai", "Một"]);
+}
+
+#[test]
+fn migration_v6_backfills_split_artists() {
+    let (dir, lib, _ids) = small_library("migrate6");
+    drop(lib);
+    // Đưa DB về trạng thái v5: chưa có bảng mới, khoá nghệ sĩ cũ = cả chuỗi.
+    {
+        let conn = rusqlite::Connection::open(dir.path("lib.db")).unwrap();
+        conn.execute_batch(
+            "DROP TABLE track_artists; DROP TABLE playlist_items; DROP TABLE playlists;
+             DROP TABLE favorites; DROP TABLE plays;
+             UPDATE tracks SET artist_key = 'cu', album_key = 'cu';
+             PRAGMA user_version = 5;",
+        )
+        .unwrap();
+    }
+    let lib = dir.library();
+    let names: Vec<_> = lib.artists().unwrap().into_iter().filter_map(|a| a.name).collect();
+    assert_eq!(names, ["Đen", "MIN", "Snoop Dogg", "Sơn Tùng M-TP"]);
+    assert_eq!(lib.albums().unwrap().iter().filter(|a| a.title.as_deref() == Some("Album A")).count(), 1);
+    assert!(lib.tracks(TrackSort::Title).unwrap().iter().all(|t| t.artist_key != "cu"));
+}

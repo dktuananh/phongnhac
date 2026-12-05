@@ -27,9 +27,16 @@ interface QueueStore {
     suspend fun restore(): RestoredQueue?
 }
 
+/** Ghi lượt nghe (cho "Nghe gần đây"/"Nghe nhiều"). */
+fun interface PlayHistory {
+    /** Gọi khi bài `mediaId` đã phát đủ lâu (30 s hoặc nửa bài nếu bài ngắn hơn 1 phút). */
+    suspend fun recordPlay(mediaId: String)
+}
+
 /** `Application` cài đặt interface này để cung cấp phụ thuộc cho [MusicService]. */
 interface PlaybackHost {
     val queueStore: QueueStore
+    val playHistory: PlayHistory
 }
 
 /** Lệnh tuỳ chỉnh giữa UI và [MusicService]. */

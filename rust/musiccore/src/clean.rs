@@ -64,6 +64,54 @@ pub(crate) fn dedupe_artists(value: &str) -> String {
     }
 }
 
+/// Tách chuỗi nghệ sĩ thành từng người: "A feat. B", "A ft B", "A x B", "A & B", "A, B", "A; B".
+/// Giữ thứ tự, bỏ trùng (không phân biệt hoa/dấu). Không tách theo "/" (AC/DC).
+pub(crate) fn split_artists(value: &str) -> Vec<String> {
+    // Chuẩn hoá các từ nối về dấu phẩy, so khớp không phân biệt hoa thường trên chuỗi gốc.
+    let lower = value.to_lowercase();
+    let mut cuts: Vec<(usize, usize)> = Vec::new(); // (start, end) byte trong `value`
+    for sep in [" feat. ", " feat ", " ft. ", " ft ", " featuring ", " x ", " & ", " vs. ", " vs "] {
+        let mut from = 0;
+        while let Some(i) = lower[from..].find(sep) {
+            let start = from + i;
+            cuts.push((start, start + sep.len()));
+            from = start + sep.len();
+        }
+    }
+    // Ngoặc kiểu "Bài (feat. B)" đã nằm ở tên bài, không ở đây; bỏ ngoặc thừa quanh tên.
+    cuts.sort_unstable();
+    let mut normalized = String::with_capacity(value.len());
+    let mut pos = 0;
+    for (start, end) in cuts {
+        if start < pos {
+            continue; // chồng lấn (vd " ft. " và " ft ")
+        }
+        // `to_lowercase` có thể đổi độ dài byte với vài ký tự hiếm → chỉ cắt khi là ranh giới hợp lệ.
+        if !value.is_char_boundary(start) || !value.is_char_boundary(end) || end > value.len() {
+            continue;
+        }
+        normalized.push_str(&value[pos..start]);
+        normalized.push(',');
+        pos = end;
+    }
+    normalized.push_str(&value[pos..]);
+
+    let mut seen = Vec::<String>::new();
+    let mut out = Vec::new();
+    for part in normalized.split([',', ';', '\0']) {
+        let name = part.trim().trim_matches(['(', ')']).trim();
+        if name.is_empty() {
+            continue;
+        }
+        let key = fold(name);
+        if !seen.contains(&key) {
+            seen.push(key);
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
 /// Tên bài + số thứ tự đoán từ tên file (không đuôi).
 /// "03 - Tên bài (320 Kbps)" → ("Tên bài", Some(3)); "Bài - YouTube" → ("Bài", None).
 pub(crate) fn title_from_filename(stem: &str) -> (String, Option<u32>) {
@@ -202,6 +250,22 @@ mod tests {
         assert_eq!(dedupe_artists("Mỹ, Mỹ Tâm"), "Mỹ, Mỹ Tâm");
         assert_eq!(dedupe_artists("Đen Vâu"), "Đen Vâu");
         assert_eq!(dedupe_artists("Masew; Khoi Vu"), "Masew, Khoi Vu");
+    }
+
+    #[test]
+    fn splits_multiple_artists() {
+        assert_eq!(split_artists("Masew, Khoi Vu"), vec!["Masew", "Khoi Vu"]);
+        assert_eq!(split_artists("Sơn Tùng M-TP feat. Snoop Dogg"), vec!["Sơn Tùng M-TP", "Snoop Dogg"]);
+        assert_eq!(split_artists("Đen ft MIN"), vec!["Đen", "MIN"]);
+        assert_eq!(split_artists("Masew x Bray x Phát Huy T4"), vec!["Masew", "Bray", "Phát Huy T4"]);
+        assert_eq!(split_artists("Hồ Ngọc Hà & Noo Phước Thịnh"), vec!["Hồ Ngọc Hà", "Noo Phước Thịnh"]);
+        assert_eq!(split_artists("Yong Anhh FT. Bé Minh"), vec!["Yong Anhh", "Bé Minh"]);
+        assert_eq!(split_artists("A; B; a"), vec!["A", "B"]);
+        // Không tách nhầm.
+        assert_eq!(split_artists("AC/DC"), vec!["AC/DC"]);
+        assert_eq!(split_artists("Lexie Liu"), vec!["Lexie Liu"]);
+        assert_eq!(split_artists("Xuân Mai"), vec!["Xuân Mai"]);
+        assert_eq!(split_artists("   "), Vec::<String>::new());
     }
 
     #[test]

@@ -11,7 +11,7 @@ use rayon::prelude::*;
 use rusqlite::params;
 
 use crate::artwork::{folder_cover, prune, store_embedded};
-use crate::clean::{dedupe_artists, meaningful, title_from_filename};
+use crate::clean::{dedupe_artists, meaningful, split_artists, title_from_filename};
 use crate::db::MusicLibrary;
 use crate::error::CoreError;
 use crate::tags::{parse_file, TrackMeta};
@@ -59,12 +59,13 @@ struct Parsed {
 }
 
 /// Khoá nhóm album: (nghệ sĩ album || nghệ sĩ) + tên album, đã bỏ dấu.
+/// Khoá album: nghệ sĩ album (hoặc nghệ sĩ CHÍNH của bài — "A feat. B" vẫn cùng album với "A") + tên album.
 pub(crate) fn album_key(album_artist: Option<&str>, artist: Option<&str>, album: Option<&str>) -> String {
-    format!(
-        "{}\u{1f}{}",
-        fold(album_artist.or(artist).unwrap_or("")),
-        fold(album.unwrap_or(""))
-    )
+    let owner = album_artist
+        .or(artist)
+        .and_then(|a| split_artists(a).into_iter().next())
+        .unwrap_or_default();
+    format!("{}\u{1f}{}", fold(&owner), fold(album.unwrap_or("")))
 }
 
 impl MusicLibrary {
@@ -147,6 +148,7 @@ impl MusicLibrary {
         let tx = conn.transaction()?;
         {
             let mut upsert = tx.prepare_cached(UPSERT)?;
+            let mut artists = ArtistWriter::new(&tx)?;
             for p in &parsed {
                 if p.meta.is_none() {
                     report.tag_failures += 1;
@@ -156,7 +158,7 @@ impl MusicLibrary {
                 } else {
                     report.updated += 1;
                 }
-                write_row(&mut upsert, p)?;
+                write_row(&mut upsert, &mut artists, p)?;
             }
             let mut update_id =
                 tx.prepare_cached("UPDATE tracks SET media_id = ?1, added_s = ?2 WHERE path = ?3")?;
@@ -224,9 +226,42 @@ ON CONFLICT(path) DO UPDATE SET
     artist_key = excluded.artist_key, title_sort = excluded.title_sort,
     artist_sort = excluded.artist_sort, album_sort = excluded.album_sort,
     search_key = excluded.search_key
+RETURNING id
 "#;
 
-fn write_row(stmt: &mut rusqlite::CachedStatement<'_>, p: &Parsed) -> Result<(), CoreError> {
+/// Ghi bảng `track_artists` (mỗi bài một dòng cho từng nghệ sĩ sau khi tách "feat.", ","…).
+pub(crate) struct ArtistWriter<'c> {
+    delete: rusqlite::CachedStatement<'c>,
+    insert: rusqlite::CachedStatement<'c>,
+}
+
+impl<'c> ArtistWriter<'c> {
+    pub(crate) fn new(conn: &'c rusqlite::Connection) -> Result<Self, CoreError> {
+        Ok(Self {
+            delete: conn.prepare_cached("DELETE FROM track_artists WHERE track_id = ?1")?,
+            insert: conn.prepare_cached(
+                "INSERT OR IGNORE INTO track_artists (track_id, name, key, sort_name) VALUES (?1, ?2, ?3, ?4)",
+            )?,
+        })
+    }
+
+    /// Ghi lại danh sách nghệ sĩ của bài; trả về khoá nghệ sĩ chính (rỗng = không rõ).
+    pub(crate) fn write(&mut self, track_id: i64, artist: Option<&str>) -> Result<String, CoreError> {
+        self.delete.execute([track_id])?;
+        let names = artist.map(split_artists).unwrap_or_default();
+        if names.is_empty() {
+            self.insert.execute(params![track_id, Option::<String>::None, "", ""])?;
+            return Ok(String::new());
+        }
+        for n in &names {
+            self.insert.execute(params![track_id, n, fold(n), sort_key(n)])?;
+        }
+        Ok(fold(&names[0]))
+    }
+}
+
+
+fn write_row(stmt: &mut rusqlite::CachedStatement<'_>, artists: &mut ArtistWriter<'_>, p: &Parsed) -> Result<(), CoreError> {
     let e = &p.entry;
     let m = p.meta.as_ref();
     let path = Path::new(&e.path);
@@ -257,7 +292,11 @@ fn write_row(stmt: &mut rusqlite::CachedStatement<'_>, p: &Parsed) -> Result<(),
     let duration_ms = m.map(|m| m.duration_ms).filter(|d| *d > 0).unwrap_or(e.duration_ms);
 
     let key = album_key(album_artist.as_deref(), artist.as_deref(), album.as_deref());
-    let artist_key = fold(artist.as_deref().unwrap_or(""));
+    let artist_key = artist
+        .as_deref()
+        .and_then(|a| split_artists(a).into_iter().next())
+        .map(|a| fold(&a))
+        .unwrap_or_default();
     let search_key = fold(
         &[Some(title.as_str()), artist.as_deref(), album.as_deref(), album_artist.as_deref(), Some(&file_stem)]
             .iter()
@@ -267,7 +306,7 @@ fn write_row(stmt: &mut rusqlite::CachedStatement<'_>, p: &Parsed) -> Result<(),
             .join(" "),
     );
 
-    stmt.execute(params![
+    let id: i64 = stmt.query_row(params![
         e.media_id,
         e.path,
         folder,
@@ -293,6 +332,7 @@ fn write_row(stmt: &mut rusqlite::CachedStatement<'_>, p: &Parsed) -> Result<(),
         sort_key(artist.as_deref().unwrap_or("")),
         sort_key(album.as_deref().unwrap_or("")),
         search_key,
-    ])?;
+    ], |r| r.get(0))?;
+    artists.write(id, artist.as_deref())?;
     Ok(())
 }

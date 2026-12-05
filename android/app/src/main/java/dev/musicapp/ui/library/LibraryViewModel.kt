@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dev.musicapp.core.AlbumSummary
 import dev.musicapp.core.ArtistSummary
 import dev.musicapp.core.FolderSummary
+import dev.musicapp.core.PlaylistSummary
 import dev.musicapp.core.Track
 import dev.musicapp.core.TrackSort
 import dev.musicapp.data.LibraryRepository
@@ -35,6 +36,10 @@ class LibraryViewModel(private val repo: LibraryRepository) : ViewModel() {
     val albums: StateFlow<List<AlbumSummary>?> = load { repo.albums() }
     val artists: StateFlow<List<ArtistSummary>?> = load { repo.artists() }
     val folders: StateFlow<List<FolderSummary>?> = load { repo.folders() }
+    val playlists: StateFlow<List<PlaylistSummary>?> =
+        combine(repo.version, repo.collectionsVersion) { _, _ -> }
+            .mapLatest { runCatching { repo.playlists() }.getOrDefault(emptyList()) }
+            .asState()
 
     fun setSort(sort: TrackSort) {
         _sort.value = sort

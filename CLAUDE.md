@@ -13,16 +13,23 @@ Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI 
   - `data/LibraryRepository`: mọi lời gọi Rust (trên `Dispatchers.IO`), sync tăng dần, ContentObserver
     tự quét lại (debounce 1,5 s). UI quan sát `version` và truy vấn lại khi nó tăng — `version` chỉ tăng khi
     sync thật sự đổi gì (thư viện lớn: mỗi lần tải lại ~100 ms). Log `Library` (logcat): thời gian sync, truy vấn ≥ 16 ms.
+    Playlist/yêu thích/lịch sử đổi → `collectionsVersion` tăng (không đụng `version`); `favoriteIds` là StateFlow.
+  - `data/M3uFiles`: đọc/ghi `.m3u` qua SAF (UTF-8, fallback Windows-1252; suy ra thư mục chứa file với bộ nhớ trong).
   - `player/PlayerController`: bọc `MediaController`; `PlayerState` (hàng đợi theo thứ tự phát, xáo trộn/lặp,
     hẹn giờ đọc từ session extras), thao tác hàng đợi. `Track.toMediaItem()`: `mediaId` = id bài trong DB,
     URI MediaStore, metadata từ tag Rust, extras `album_key`/`artist_key`.
-  - `player/LibraryQueueStore`: cài `QueueStore` bằng lõi Rust; `MusicApp` cài `PlaybackHost` để service lấy nó.
+  - `player/LibraryQueueStore`: cài `QueueStore` + `PlayHistory` bằng lõi Rust; `MusicApp` cài `PlaybackHost` để service lấy nó.
   - `ui/`: `MusicAppRoot` (quyền, NavHost, mini player, `LocalTrackActions` cho menu ⋮ của bài),
-    `library/` (4 tab, cột A–Z `components/FastScroller` khi ≥ 40 mục), `detail/` (album/nghệ sĩ/thư mục),
-    `player/` (Đang phát, Hàng đợi kéo thả — `sh.calvin.reorderable`), `settings/` (Cài đặt).
+    `library/` (5 tab: Bài hát, Playlist — kèm Yêu thích/Nghe gần đây/Nghe nhiều, Album, Nghệ sĩ, Thư mục; cột A–Z
+    `components/FastScroller` khi ≥ 40 mục), `detail/` (`DetailSource`: album/nghệ sĩ/thư mục/playlist/3 danh sách tự động;
+    playlist kéo thả, đổi tên, xuất .m3u8, xoá), `search/` (bài + album + nghệ sĩ), `components/PlaylistDialogs`,
+    `player/` (Đang phát + nút tim, Hàng đợi kéo thả — `sh.calvin.reorderable`), `settings/` (Cài đặt, xoá lịch sử).
 - `android/playback` — `MusicService` (Media3 `MediaSessionService` + ExoPlayer), `PlayerConnection`, `PlaybackHost`
-  (interface `QueueStore`, lệnh tuỳ chỉnh `PlaybackCommands`). Service lưu hàng đợi (debounce 400 ms + mỗi 15 s khi phát),
-  khôi phục khi tạo lại và qua `onPlaybackResumption`, hẹn giờ tắt (phút + fade 5 s, hoặc hết bài), bỏ qua bài lỗi.
+  (interface `QueueStore`, `PlayHistory`, lệnh tuỳ chỉnh `PlaybackCommands`). Service lưu hàng đợi (debounce 400 ms + mỗi 15 s
+  khi phát), khôi phục khi tạo lại và qua `onPlaybackResumption`, hẹn giờ tắt (phút + fade 5 s, hoặc hết bài), bỏ qua bài lỗi,
+  ghi một lượt nghe khi bài đã phát thật 30 s (hoặc nửa bài nếu ngắn hơn 1 phút).
+  Controller của notification KHÔNG có `COMMAND_GET_TIMELINE` → hàng đợi không được đẩy lên MediaSession của hệ thống
+  (hàng đợi 10.000 bài làm tiến trình Bluetooth hết bộ nhớ, crash liên tục). Đừng bỏ chỗ này.
   Module này không phụ thuộc Rust.
   **Mọi thứ về phát nhạc nằm ở đây, bằng Kotlin/Media3. Không đưa phát nhạc vào Rust.**
 - `android/core-rust` — module Android chứa `.so` và binding Kotlin sinh tự động (package `dev.musicapp.core`).
@@ -33,9 +40,16 @@ Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI 
     Sau sync có xoá/cập nhật thì `prune` xoá ảnh không còn bài nào dùng.
   - `clean.rs`: làm sạch metadata nhạc tải về — bỏ tag quảng cáo (NhacCuaTui.com, tên miền…), bỏ nghệ sĩ
     lặp/cắt cụt, tên bài + số thứ tự từ tên file khi không có tag ("03 - Tên (320 Kbps)").
-  - `db.rs`: SQLite (WAL). Album/nghệ sĩ/thư mục **không có bảng riêng** — GROUP BY trên `tracks`
-    theo `album_key`/`artist_key`/`folder`. Sắp xếp theo cột `*_sort` (bỏ dấu + sắp xếp tự nhiên số).
+    `split_artists`: tách "feat."/"ft."/" x "/" & "/"vs."/","/";" (không tách "/" — "AC/DC").
+  - `db.rs`: SQLite (WAL). Album/thư mục **không có bảng riêng** — GROUP BY trên `tracks` theo `album_key`/`folder`.
+    Nghệ sĩ: bảng `track_artists` (mỗi bài một dòng cho từng nghệ sĩ đã tách; khoá "" = không rõ), sync ghi lại mỗi lần
+    upsert. `tracks.artist_key` = nghệ sĩ chính; `album_key` dùng nghệ sĩ album hoặc nghệ sĩ chính ("A feat. B" cùng album
+    với "A"). Sắp xếp theo cột `*_sort` (bỏ dấu + sắp xếp tự nhiên số). `search_all`: bài + album + nghệ sĩ.
   - `queue.rs`: bảng `queue_state`/`queue_items` (migration v4); `load_queue` bỏ bài đã mất khỏi thư viện.
+  - `collections.rs` (migration v6): playlist, yêu thích, lượt nghe (`plays`), nhập/xuất m3u. Tham chiếu bài theo
+    **đường dẫn**, không theo id → bài mất rồi quay lại (rút thẻ nhớ, quét lại) vẫn còn trong playlist; bài mất chỉ bị ẩn.
+    Nhập m3u khớp: đường dẫn tuyệt đối → tương đối với thư mục file → tên file nếu duy nhất (không phân biệt dấu/hoa).
+    v6 điền `track_artists` + tính lại khoá từ dữ liệu sẵn có (không cần quét lại).
   - Migration v5 không đổi schema: đặt `modified_s = -1` để sync sau đọc lại tag mà giữ id bài.
     Dùng cách này khi đổi logic đọc/làm sạch tag (đừng `DELETE FROM tracks`: mất id → mất hàng đợi đã lưu).
   - `text.rs`: `fold` (bỏ dấu, `đ`→`d`) và `sort_key` (fold + đệm số).
@@ -92,12 +106,14 @@ $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
   màn chi tiết, mini player.
 - Giai đoạn 2 (xong): màn Đang phát (seekbar, xáo trộn/lặp), hàng đợi (kéo thả, xoá, phát tiếp theo/thêm vào hàng đợi),
   lưu & khôi phục hàng đợi + vị trí (kể cả sau force-stop), hẹn giờ tắt, menu ⋮ trên mỗi bài.
-- Giai đoạn 3 (đang làm, nhánh `phase-3-real-device`): thử máy thật Galaxy S24 FE (Android 17) với nhạc thật,
+- Giai đoạn 3 (xong): thử máy thật Galaxy S24 FE (Android 17) với nhạc thật,
   làm sạch metadata, dọn ảnh bìa mồ côi, màn Cài đặt (độ dài tối thiểu, ẩn thư mục), cột A–Z.
   Số đo: máy thật mở lạnh 130–200 ms, sync ~5 ms/file mới. Emulator 10.000 bài: sync lần đầu 12,6 s,
   mở lại (không đổi) ~70 ms MediaStore + 14–50 ms Rust, tải toàn bộ bài 90–230 ms (gồm UniFFI).
   PC 20.000 bài: `tracks()` 65–110 ms, tìm kiếm 8–13 ms → chưa cần phân trang.
-- Còn nợ: tách nhiều nghệ sĩ ("feat.", ","); chưa đo độ mượt cuộn trên máy thật với thư viện lớn
+- Giai đoạn 4 (đang làm, nhánh `phase-4-organize`): tìm kiếm (bài/album/nghệ sĩ, 29 ms trên emulator 10.000 bài),
+  playlist (kéo thả, nhập/xuất .m3u), Yêu thích/Nghe gần đây/Nghe nhiều, tách nhiều nghệ sĩ.
+- Còn nợ: chưa đo độ mượt cuộn trên máy thật với thư viện lớn
   (emulator không đo jank đáng tin).
   Khi đang xáo trộn: "Phát tiếp theo" không chắc phát ngay sau (thứ tự xáo trộn của ExoPlayer), kéo thả bị tắt,
   thứ tự xáo trộn không được lưu (khôi phục sẽ xáo lại). Hàng đợi rất dài được dựng lại toàn bộ mỗi lần timeline đổi.
