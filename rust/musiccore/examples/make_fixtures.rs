@@ -1,6 +1,9 @@
 //! Sinh file nhạc mẫu (WAV sóng sine, có tag tiếng Việt) để thử app trên emulator.
 //!
-//! cargo run -p musiccore --example make_fixtures -- <thư-mục-ra> [số-file]
+//! cargo run -p musiccore --example make_fixtures -- <thư-mục-ra> [số-file] [--tiny]
+//!
+//! `--tiny`: file siêu nhỏ (~31 KB: 31 s, 1 kHz, 8-bit) và mỗi 12 bài một album riêng, để thử
+//! thư viện hàng chục nghìn bài mà không tốn nhiều dung lượng.
 
 use std::f32::consts::TAU;
 use std::io::Write;
@@ -17,10 +20,10 @@ const WORDS: &[&str] = &[
     "Bài", "Ca", "Mưa", "Nắng", "Đêm", "Phố", "Biển", "Gió", "Nhớ", "Xa", "Trăng", "Hoa",
 ];
 
-fn write_wav(path: &Path, secs: u32, freq: f32) -> std::io::Result<()> {
-    let sr = 16_000u32;
+fn write_wav(path: &Path, secs: u32, freq: f32, tiny: bool) -> std::io::Result<()> {
+    let (sr, bytes) = if tiny { (1_000u32, 1u32) } else { (16_000u32, 2u32) };
     let n = sr * secs;
-    let data_len = n * 2;
+    let data_len = n * bytes;
     let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
     f.write_all(b"RIFF")?;
     f.write_all(&(36 + data_len).to_le_bytes())?;
@@ -29,24 +32,28 @@ fn write_wav(path: &Path, secs: u32, freq: f32) -> std::io::Result<()> {
     f.write_all(&1u16.to_le_bytes())?;
     f.write_all(&1u16.to_le_bytes())?;
     f.write_all(&sr.to_le_bytes())?;
-    f.write_all(&(sr * 2).to_le_bytes())?;
-    f.write_all(&2u16.to_le_bytes())?;
-    f.write_all(&16u16.to_le_bytes())?;
+    f.write_all(&(sr * bytes).to_le_bytes())?;
+    f.write_all(&(bytes as u16).to_le_bytes())?;
+    f.write_all(&(bytes as u16 * 8).to_le_bytes())?;
     f.write_all(b"data")?;
     f.write_all(&data_len.to_le_bytes())?;
     for i in 0..n {
         let t = i as f32 / sr as f32;
         let fade = (t.min(secs as f32 - t) * 4.0).min(1.0); // tránh tiếng "bụp" đầu/cuối
         let s = (TAU * freq * t).sin() * 0.25 * fade;
-        f.write_all(&((s * i16::MAX as f32) as i16).to_le_bytes())?;
+        if tiny {
+            f.write_all(&[(128.0 + s * 127.0) as u8])?; // PCM 8-bit không dấu
+        } else {
+            f.write_all(&((s * i16::MAX as f32) as i16).to_le_bytes())?;
+        }
     }
     f.flush()
 }
 
 /// Ảnh BMP 24-bit 256×256, dải màu theo `hue` — đủ để thử hiển thị ảnh bìa.
-fn make_bmp(hue: u8) -> Vec<u8> {
-    let (w, h) = (256u32, 256u32);
-    let row = w * 3; // 768, đã chia hết cho 4
+fn make_bmp(hue: u8, w: u32) -> Vec<u8> {
+    let h = w;
+    let row = w * 3; // w là bội của 4 → mỗi hàng đã căn 4 byte
     let data_len = row * h;
     let mut b = Vec::with_capacity(54 + data_len as usize);
     b.extend_from_slice(b"BM");
@@ -61,10 +68,11 @@ fn make_bmp(hue: u8) -> Vec<u8> {
     b.extend_from_slice(&[0u8; 24]);
     for y in 0..h {
         for x in 0..w {
+            let (x8, y8) = ((x * 256 / w) as u8, (y * 256 / h) as u8);
             let (r, g, bl) = match hue % 3 {
-                0 => (x as u8, 60, y as u8),
-                1 => (40, y as u8, x as u8),
-                _ => (y as u8, x as u8, 80),
+                0 => (x8, 60, y8),
+                1 => (40, y8, x8),
+                _ => (y8, x8, 80),
             };
             b.extend_from_slice(&[bl, g, r]);
         }
@@ -75,29 +83,44 @@ fn make_bmp(hue: u8) -> Vec<u8> {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let out = args.next().ok_or("thiếu thư mục ra")?;
-    let count: usize = args.next().map(|s| s.parse()).transpose()?.unwrap_or(30);
+    let mut count = 30usize;
+    let mut tiny = false;
+    for a in args {
+        if a == "--tiny" {
+            tiny = true;
+        } else {
+            count = a.parse()?;
+        }
+    }
     std::fs::create_dir_all(&out)?;
 
-    let covers: Vec<Vec<u8>> = (0..ALBUMS.len() as u8).map(make_bmp).collect();
+    let cover_size = if tiny { 32 } else { 256 };
+    let covers: Vec<Vec<u8>> = (0..ALBUMS.len() as u8).map(|h| make_bmp(h, cover_size)).collect();
 
     for i in 0..count {
-        let artist = ARTISTS[i % ARTISTS.len()];
-        let album_idx = i % ALBUMS.len();
-        let album = ALBUMS[album_idx];
+        let (artist, album_idx, album) = if tiny {
+            let a = i / 12;
+            let name = format!("{} {} {}", WORDS[a % WORDS.len()], WORDS[(a / WORDS.len()) % WORDS.len()], a + 1);
+            (ARTISTS[a % ARTISTS.len()], a % ALBUMS.len(), name)
+        } else {
+            let idx = i % ALBUMS.len();
+            (ARTISTS[i % ARTISTS.len()], idx, ALBUMS[idx].to_string())
+        };
         let title = format!("{} {} {}", WORDS[i % WORDS.len()], WORDS[(i * 7 + 3) % WORDS.len()], i + 1);
-        let dir = Path::new(&out).join(album);
+        let dir = Path::new(&out).join(&album);
         std::fs::create_dir_all(&dir)?;
         let path = dir.join(format!("{:02} - {artist} - {title}.wav", i + 1));
-        write_wav(&path, 35, 220.0 * 2f32.powf((i % 12) as f32 / 12.0))?;
+        let secs = if tiny { 31 } else { 35 };
+        write_wav(&path, secs, 220.0 * 2f32.powf((i % 12) as f32 / 12.0), tiny)?;
 
         let mut file = lofty::read_from_path(&path)?;
         for tag_type in [TagType::Id3v2, TagType::RiffInfo] {
             let mut tag = Tag::new(tag_type);
             tag.set_title(title.clone());
             tag.set_artist(artist.to_string());
-            tag.set_album(album.to_string());
+            tag.set_album(album.clone());
             tag.set_genre("V-Pop".to_string());
-            tag.set_track((i / ALBUMS.len() + 1) as u32);
+            tag.set_track(if tiny { (i % 12 + 1) as u32 } else { (i / ALBUMS.len() + 1) as u32 });
             tag.insert_text(ItemKey::AlbumArtist, "Nhiều nghệ sĩ".to_string());
             // Album cuối không có ảnh bìa để thử hiển thị placeholder.
             if tag_type == TagType::Id3v2 && album_idx + 1 < ALBUMS.len() {
@@ -111,7 +134,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             file.insert_tag(tag);
         }
         file.save_to_path(&path, WriteOptions::default())?;
-        println!("{}", path.display());
+        if !tiny || i % 1000 == 999 {
+            println!("{}", path.display());
+        }
     }
     Ok(())
 }

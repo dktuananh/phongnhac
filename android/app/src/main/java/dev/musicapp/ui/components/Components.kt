@@ -171,6 +171,7 @@ fun ListRow(
     subtitle: String,
     leading: @Composable () -> Unit,
     onClick: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -191,6 +192,7 @@ fun ListRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        trailing?.invoke()
     }
 }
 

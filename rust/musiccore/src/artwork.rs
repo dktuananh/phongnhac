@@ -1,6 +1,7 @@
 //! Lưu ảnh bìa: mỗi ảnh nhúng chỉ ghi ra đĩa MỘT lần (đặt tên theo hash nội dung),
 //! nên cả album dùng chung một file. Không có ảnh nhúng thì tìm cover.jpg/folder.jpg cạnh file.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
@@ -37,4 +38,18 @@ pub(crate) fn folder_cover(dir: &Path) -> Option<String> {
         .map(|name| dir.join(name))
         .find(|p| p.is_file())
         .map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Xoá ảnh trong `art_dir` không còn bài nào dùng (bài bị xoá/đổi ảnh) và file tạm sót lại.
+/// `referenced`: tên file (không kèm thư mục) đang được tham chiếu. Trả về số file đã xoá.
+pub(crate) fn prune(art_dir: &Path, referenced: &HashSet<String>) -> u32 {
+    let Ok(dir) = fs::read_dir(art_dir) else { return 0 };
+    let mut removed = 0;
+    for entry in dir.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !referenced.contains(&name) && entry.path().is_file() && fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }

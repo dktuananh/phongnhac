@@ -4,7 +4,9 @@ import android.content.Context
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
+import android.util.Log
 import dev.musicapp.core.AlbumSummary
 import dev.musicapp.core.ArtistSummary
 import dev.musicapp.core.FolderSummary
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -46,6 +49,7 @@ sealed interface ScanState {
 class LibraryRepository(
     private val context: Context,
     private val scope: CoroutineScope,
+    val settings: LibrarySettings,
 ) {
     private val library = scope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
         MusicLibrary.open(File(context.filesDir, "library.db").path)
@@ -87,6 +91,8 @@ class LibraryRepository(
             },
         )
         scope.launch { mediaChanges.debounce(1_500).collect { runSync() } }
+        // Đổi cài đặt quét (ẩn thư mục, độ dài tối thiểu) → quét lại ngay.
+        scope.launch { settings.scan.drop(1).collect { runSync() } }
     }
 
     private suspend fun runSync() {
@@ -97,19 +103,26 @@ class LibraryRepository(
         try {
             do {
                 rerunRequested = false
+                var changed = true
                 try {
                     val report = withContext(Dispatchers.IO) {
-                        val entries = MediaStoreScanner.query(context)
-                        library.await().sync(entries, artDir.path, progressListener)
+                        val t0 = SystemClock.elapsedRealtime()
+                        val entries = MediaStoreScanner.query(context, settings.scan.value)
+                        val t1 = SystemClock.elapsedRealtime()
+                        library.await().sync(entries, artDir.path, progressListener).also {
+                            Log.i(TAG, "sync: mediastore=${t1 - t0}ms $it")
+                        }
                     }
                     _scanState.value = ScanState.Finished(report)
+                    changed = report.added + report.updated + report.removed + report.mediaIdChanged > 0u
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     _scanState.value = ScanState.Failed(e.message ?: e.toString())
                 }
-                // Luôn tăng version: kể cả khi chỉ media_id đổi, URI phát nhạc cũng phải mới.
-                _version.update { it + 1 }
+                // Chỉ báo UI truy vấn lại khi thư viện thật sự đổi (kể cả khi chỉ media_id đổi:
+                // URI phát nhạc phải mới). Thư viện lớn, mỗi lần tải lại tốn ~100 ms.
+                if (changed) _version.update { it + 1 }
             } while (rerunRequested)
         } finally {
             syncLock.unlock()
@@ -123,8 +136,21 @@ class LibraryRepository(
     }
 
     private suspend fun <T> query(block: MusicLibrary.() -> T): T =
-        withContext(Dispatchers.IO) { library.await().block() }
+        withContext(Dispatchers.IO) {
+            val lib = library.await()
+            val t0 = SystemClock.elapsedRealtime()
+            lib.block().also {
+                val ms = SystemClock.elapsedRealtime() - t0
+                if (ms >= SLOW_QUERY_MS) Log.i(TAG, "query ${ms}ms (${(it as? List<*>)?.size ?: "-"} rows)")
+            }
+        }
 
+    private companion object {
+        const val TAG = "Library"
+        const val SLOW_QUERY_MS = 16L
+    }
+
+    suspend fun trackCount(): Long = query { trackCount().toLong() }
     suspend fun tracks(sort: TrackSort): List<Track> = query { tracks(sort) }
     suspend fun albums(): List<AlbumSummary> = query { albums() }
     suspend fun artists(): List<ArtistSummary> = query { artists() }

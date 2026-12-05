@@ -10,9 +10,6 @@ import dev.musicapp.core.MediaStoreEntry
 /** Lấy danh sách file nhạc từ chỉ mục MediaStore (nhanh, không mở file). */
 object MediaStoreScanner {
 
-    /** Bỏ qua file ngắn hơn mức này (nhạc chuông, âm báo). */
-    const val MIN_DURATION_MS = 30_000L
-
     val collection: Uri =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -23,7 +20,8 @@ object MediaStoreScanner {
     fun contentUri(mediaId: Long): Uri = ContentUris.withAppendedId(collection, mediaId)
 
     @Suppress("DEPRECATION") // DATA vẫn đọc được; Rust cần đường dẫn để mở file.
-    fun query(context: Context, minDurationMs: Long = MIN_DURATION_MS): List<MediaStoreEntry> {
+    fun query(context: Context, settings: ScanSettings = ScanSettings()): List<MediaStoreEntry> {
+        val minDurationMs = settings.minDurationSec * 1_000L
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.DATA,
@@ -52,6 +50,7 @@ object MediaStoreScanner {
             val album = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
             while (c.moveToNext()) {
                 val path = c.getString(data) ?: continue
+                if (settings.isExcluded(path)) continue
                 result += MediaStoreEntry(
                     mediaId = c.getLong(id),
                     path = path,

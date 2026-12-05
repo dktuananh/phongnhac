@@ -6,6 +6,7 @@
 uniffi::setup_scaffolding!();
 
 mod artwork;
+mod clean;
 mod db;
 mod error;
 mod queue;
