@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -58,8 +59,10 @@ import dev.musicapp.ui.components.formatDuration
 import kotlin.math.abs
 
 /**
- * Mini player ở đáy màn hình: thanh tiến trình mảnh ở mép trên.
- * Chạm → mở Đang phát. Nhấn giữ rồi kéo ngang → tua (kéo hết bề ngang = cả bài), thả tay mới seek.
+ * Mini player ở đáy màn hình: thanh tiến trình mảnh ở mép trên, trong một dải chạm cao [SEEK_STRIP]
+ * (thanh 3 dp quá nhỏ để chạm trúng): chạm một điểm trên dải → tua tới đó; kéo dọc dải → tua theo ngón tay.
+ * Chạm phần còn lại → mở Đang phát. Nhấn giữ rồi kéo ngang → tua tương đối (kéo hết bề ngang = cả bài).
+ * Mọi kiểu tua: thả tay mới seek.
  */
 @Composable
 fun MiniPlayer(state: PlayerState, controller: PlayerController, onOpen: () -> Unit) {
@@ -130,30 +133,57 @@ fun MiniPlayer(state: PlayerState, controller: PlayerController, onOpen: () -> U
                     onClick(label = "Mở màn Đang phát") { currentOnOpen(); true }
                 },
         ) {
-            LinearProgressIndicator(
-                progress = { fraction },
-                modifier = Modifier
+            Box(
+                Modifier
                     .fillMaxWidth()
-                    .height(barHeight)
-                    .semantics {
-                        contentDescription = "Tiến trình bài hát"
-                        progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
-                        // TalkBack: vuốt lên/xuống để tua.
-                        setProgress { v ->
-                            if (duration <= 0) return@setProgress false
-                            controller.seekTo((v.coerceIn(0f, 1f) * duration).toLong())
-                            true
+                    .height(SEEK_STRIP)
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            if (currentDuration <= 0) return@awaitEachGesture
+                            down.consume() // không để chạm này thành "mở Đang phát"
+                            val width = size.width.coerceAtLeast(1)
+                            scrub = (down.position.x / width).coerceIn(0f, 1f)
+                            val finished = drag(down.id) { change ->
+                                scrub = (change.position.x / width).coerceIn(0f, 1f)
+                                change.consume()
+                            }
+                            val target = scrub
+                            scrub = null
+                            if (finished && target != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val ms = (target * currentDuration).toLong()
+                                pendingSeek = ms
+                                controller.seekTo(ms)
+                            }
                         }
                     },
-                strokeCap = StrokeCap.Butt,
-                gapSize = 0.dp,
-                drawStopIndicator = {},
-            )
+            ) {
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(barHeight)
+                        .semantics {
+                            contentDescription = "Tiến trình bài hát"
+                            progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                            // TalkBack: vuốt lên/xuống để tua.
+                            setProgress { v ->
+                                if (duration <= 0) return@setProgress false
+                                controller.seekTo((v.coerceIn(0f, 1f) * duration).toLong())
+                                true
+                            }
+                        },
+                    strokeCap = StrokeCap.Butt,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Artwork(now.artworkUri, Modifier.size(44.dp))
@@ -173,7 +203,7 @@ fun MiniPlayer(state: PlayerState, controller: PlayerController, onOpen: () -> U
                                 maxLines = 1,
                             )
                             Text(
-                                "Kéo ngang để tua",
+                                "Thả tay để phát từ đây",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -205,3 +235,6 @@ fun MiniPlayer(state: PlayerState, controller: PlayerController, onOpen: () -> U
         }
     }
 }
+
+/** Chiều cao dải chạm quanh thanh tiến trình (thanh vẽ ở mép trên của dải). */
+private val SEEK_STRIP = 18.dp

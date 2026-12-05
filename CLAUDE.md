@@ -25,7 +25,8 @@ Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI 
     `filesDir/artwork` hoặc cover.jpg/folder.jpg…) để Auto đọc ảnh bìa.
   - `AppShortcuts`: phím tắt "Phát ngẫu nhiên"/"Tiếp tục phát" (`res/xml/shortcuts.xml`, xử lý trong `MainActivity`).
   - `ui/`: `MusicAppRoot` (quyền, NavHost, `LocalTrackActions` cho menu ⋮ của bài), `player/MiniPlayer`
-    (thanh tiến trình; chạm → Đang phát, nhấn giữ + kéo ngang → tua, thả tay mới seek),
+    (thanh tiến trình trong dải chạm 18 dp: chạm/kéo trên dải → tua tới điểm đó; chạm chỗ khác → Đang phát;
+    nhấn giữ + kéo ngang → tua tương đối; thả tay mới seek),
     `library/` (5 tab: Bài hát, Playlist — kèm Yêu thích/Nghe gần đây/Nghe nhiều, Album, Nghệ sĩ, Thư mục; cột A–Z
     `components/FastScroller` khi ≥ 40 mục), `detail/` (`DetailSource`: album/nghệ sĩ/thư mục/playlist/3 danh sách tự động;
     playlist kéo thả, đổi tên, xuất .m3u8, xoá), `search/` (bài + album + nghệ sĩ), `components/PlaylistDialogs`,
