@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_description">Bài đang phát và nút điều khiển</string>
+    <string name="widget_idle_title">Chưa phát bài nào</string>
+    <string name="widget_idle_subtitle">Nhấn ▶ để tiếp tục hàng đợi</string>
+    <string name="widget_play">Phát</string>
+    <string name="widget_pause">Tạm dừng</string>
+    <string name="widget_next">Bài tiếp</string>
+    <string name="widget_previous">Bài trước</string>
+</resources>

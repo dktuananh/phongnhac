@@ -16,7 +16,8 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = 1
-        versionName = "0.5.0-dev"
+        versionName = "0.6.0-dev"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             // arm64 cho máy thật, x86_64 cho emulator.
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -73,4 +74,6 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
 }

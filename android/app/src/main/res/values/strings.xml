@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Music</string>
+    <string name="shortcut_shuffle_short">Phát ngẫu nhiên</string>
+    <string name="shortcut_shuffle_long">Phát ngẫu nhiên tất cả bài</string>
+    <string name="shortcut_resume_short">Tiếp tục phát</string>
+    <string name="shortcut_resume_long">Tiếp tục bài đang nghe</string>
 </resources>

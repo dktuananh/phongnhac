@@ -129,6 +129,13 @@ class PlayerController(
         }
     }
 
+    /** Tiếp tục phát (không đảo trạng thái như [togglePlay]); hàng đợi trống → service khôi phục hàng đợi đã lưu. */
+    fun resume() = withController {
+        if (it.playbackState == Player.STATE_IDLE) it.prepare()
+        if (it.playbackState == Player.STATE_ENDED) it.seekToDefaultPosition(it.currentMediaItemIndex)
+        it.play()
+    }
+
     fun next() = withController { it.seekToNext() }
     fun previous() = withController { it.seekToPrevious() }
     fun seekTo(positionMs: Long) = withController { it.seekTo(positionMs) }

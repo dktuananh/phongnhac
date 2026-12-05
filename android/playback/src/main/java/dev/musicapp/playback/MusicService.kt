@@ -14,10 +14,15 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.common.MediaItem
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
+import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
@@ -37,15 +42,17 @@ import kotlinx.coroutines.launch
  * - hẹn giờ tắt (lệnh [PlaybackCommands.SET_SLEEP_TIMER]),
  * - ghi lượt nghe (qua [PlayHistory]) khi một bài đã phát đủ lâu,
  * - âm thanh theo [PlaybackSettings]: ReplayGain (qua âm lượng player), equalizer, tốc độ phát,
- * - tự bỏ qua bài lỗi (file bị xoá/hỏng).
+ * - tự bỏ qua bài lỗi (file bị xoá/hỏng),
+ * - cây duyệt thư viện cho Android Auto (qua [MediaCatalog]), widget màn hình chính ([NowPlayingWidget]).
  */
 @OptIn(UnstableApi::class) // pauseAtEndOfMediaItems
-class MusicService : MediaSessionService() {
+class MusicService : MediaLibraryService() {
 
-    private var session: MediaSession? = null
+    private var session: MediaLibrarySession? = null
     private lateinit var player: ExoPlayer
     private lateinit var store: QueueStore
     private lateinit var history: PlayHistory
+    private lateinit var catalog: MediaCatalog
     private lateinit var sound: PlaybackSettings
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -53,12 +60,14 @@ class MusicService : MediaSessionService() {
     private var positionTicker: Job? = null
     private var sleepJob: Job? = null
     private var restored = false
+    private var consecutiveErrors = 0
 
     override fun onCreate() {
         super.onCreate()
         val host = application as PlaybackHost
         store = host.queueStore
         history = host.playHistory
+        catalog = host.catalog
         sound = PlaybackSettings.get(this)
         player = ExoPlayer.Builder(this)
             .setAudioAttributes(
@@ -73,7 +82,7 @@ class MusicService : MediaSessionService() {
             .build()
         player.addListener(playerListener)
 
-        val builder = MediaSession.Builder(this, player).setCallback(SessionCallback())
+        val builder = MediaLibrarySession.Builder(this, player, SessionCallback())
         packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
             builder.setSessionActivity(
                 PendingIntent.getActivity(
@@ -100,7 +109,7 @@ class MusicService : MediaSessionService() {
         }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         saveNow(full = false)
@@ -112,6 +121,7 @@ class MusicService : MediaSessionService() {
 
     override fun onDestroy() {
         saveNow(full = false)
+        updateWidget(stopped = true)
         releaseEqualizer()
         session?.run {
             player.release()
@@ -147,10 +157,26 @@ class MusicService : MediaSessionService() {
                 ) -> scheduleSave(full = false)
             }
             if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) updatePositionTicker()
+            if (player.isPlaying) consecutiveErrors = 0
+            if (events.containsAny(
+                    Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    Player.EVENT_MEDIA_METADATA_CHANGED,
+                    Player.EVENT_IS_PLAYING_CHANGED,
+                )
+            ) {
+                updateWidget()
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
             Log.w(TAG, "Lỗi phát bài ${player.currentMediaItem?.mediaId}: ${error.errorCodeName}")
+            // Nhiều bài lỗi liên tiếp (rút thẻ nhớ, định dạng máy không phát được…): dừng thay vì nhảy qua cả hàng đợi.
+            consecutiveErrors++
+            if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+                Log.w(TAG, "$consecutiveErrors bài lỗi liên tiếp, dừng phát")
+                consecutiveErrors = 0
+                return
+            }
             // File bị xoá/hỏng: chuyển sang bài kế tiếp thay vì dừng hẳn.
             if (player.hasNextMediaItem()) {
                 player.seekToNextMediaItem()
@@ -220,6 +246,32 @@ class MusicService : MediaSessionService() {
                 delay(15_000)
                 saveNow(full = false)
             }
+        }
+    }
+
+    // ---------- Widget ----------
+
+    private var widgetJob: Job? = null
+
+    /** Vẽ lại widget (giải mã ảnh bìa ngoài main thread). [stopped]: service sắp dừng. */
+    private fun updateWidget(stopped: Boolean = false) {
+        val md = player.mediaMetadata
+        val state = WidgetState(
+            title = md.title?.toString(),
+            artist = md.artist?.toString(),
+            isPlaying = !stopped && player.isPlaying,
+            artworkPath = NowPlayingWidget.artworkPath(md.artworkUri),
+        )
+        val app = applicationContext
+        if (stopped) {
+            // scope sắp bị huỷ: chạy trên luồng riêng.
+            Thread { NowPlayingWidget.update(app, state) }.start()
+            return
+        }
+        widgetJob?.cancel()
+        widgetJob = scope.launch(Dispatchers.IO) {
+            delay(100) // gộp chuyển bài + đổi trạng thái phát liền nhau
+            NowPlayingWidget.update(app, state)
         }
     }
 
@@ -375,12 +427,12 @@ class MusicService : MediaSessionService() {
 
     // ---------- Session callback ----------
 
-    private inner class SessionCallback : MediaSession.Callback {
+    private inner class SessionCallback : MediaLibrarySession.Callback {
         override fun onConnect(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): MediaSession.ConnectionResult {
-            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
                 .add(SessionCommand(PlaybackCommands.SET_SLEEP_TIMER, Bundle.EMPTY))
                 .build()
             // Controller của notification quyết định những gì phát lên MediaSession của hệ thống.
@@ -412,6 +464,90 @@ class MusicService : MediaSessionService() {
             return super.onCustomCommand(session, controller, customCommand, args)
         }
 
+        // ----- Duyệt thư viện (Android Auto) -----
+
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<MediaItem>> =
+            Futures.immediateFuture(LibraryResult.ofItem(catalog.root(), params))
+
+        override fun onGetChildren(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
+            val children = catalog.children(parentId)
+                ?: return@future LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+            LibraryResult.ofItemList(children.page(page, pageSize), params)
+        }
+
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String,
+        ): ListenableFuture<LibraryResult<MediaItem>> = scope.future {
+            catalog.item(mediaId)?.let { LibraryResult.ofItem(it, null) }
+                ?: LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+        }
+
+        override fun onSearch(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<Void>> = scope.future {
+            val results = catalog.search(query)
+            lastSearch = query to results
+            session.notifySearchResultChanged(browser, query, results.size, params)
+            LibraryResult.ofVoid()
+        }
+
+        override fun onGetSearchResult(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
+            val results = lastSearch?.takeIf { it.first == query }?.second ?: catalog.search(query)
+            LibraryResult.ofItemList(results.page(page, pageSize), params)
+        }
+
+        /** Trình duyệt (Auto, lệnh giọng nói) chỉ gửi mediaId/searchQuery: đổi thành hàng đợi có URI. */
+        override fun onSetMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            if (mediaItems.all { it.localConfiguration != null }) {
+                return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+            }
+            return scope.future {
+                if (mediaItems.size == 1) {
+                    catalog.resolve(mediaItems[0]) ?: throw UnsupportedOperationException("Không tìm thấy ${mediaItems[0].mediaId}")
+                } else {
+                    MediaSession.MediaItemsWithStartPosition(resolveAll(mediaItems), startIndex, startPositionMs)
+                }
+            }
+        }
+
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+        ): ListenableFuture<MutableList<MediaItem>> {
+            if (mediaItems.all { it.localConfiguration != null }) return Futures.immediateFuture(mediaItems)
+            return scope.future { resolveAll(mediaItems).toMutableList() }
+        }
+
         /** Hệ thống (nút Bluetooth, bảng điều khiển media) yêu cầu tiếp tục phát khi hàng đợi trống. */
         override fun onPlaybackResumption(
             mediaSession: MediaSession,
@@ -425,9 +561,23 @@ class MusicService : MediaSessionService() {
         }
     }
 
+    private var lastSearch: Pair<String, List<MediaItem>>? = null
+
+    private suspend fun resolveAll(items: List<MediaItem>): List<MediaItem> = items.flatMap { item ->
+        if (item.localConfiguration != null) listOf(item) else catalog.resolve(item)?.mediaItems.orEmpty()
+    }
+
+    private fun <T> List<T>.page(page: Int, pageSize: Int): ImmutableList<T> {
+        if (page < 0 || pageSize <= 0 || pageSize == Int.MAX_VALUE) return ImmutableList.copyOf(this)
+        val from = page.toLong() * pageSize
+        if (from >= size) return ImmutableList.of()
+        return ImmutableList.copyOf(subList(from.toInt(), minOf(size.toLong(), from + pageSize).toInt()))
+    }
+
     private companion object {
         const val TAG = "MusicService"
         const val FADE_MS = 5_000L
         const val PLAY_THRESHOLD_MS = 30_000L
+        const val MAX_CONSECUTIVE_ERRORS = 5
     }
 }

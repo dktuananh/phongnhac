@@ -1,5 +1,6 @@
 package dev.musicapp
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -12,10 +13,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val container = appContainer
+        // Chỉ lần mở đầu: xoay màn hình (tạo lại activity) không được phát lại phím tắt.
+        if (savedInstanceState == null) AppShortcuts.handle(this, intent)
         setContent {
             MusicTheme {
                 MusicAppRoot(container)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        AppShortcuts.handle(this, intent)
     }
 }

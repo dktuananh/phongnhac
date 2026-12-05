@@ -58,6 +58,7 @@ import dev.musicapp.ui.player.QueueScreen
 import dev.musicapp.ui.settings.SettingsScreen
 import dev.musicapp.ui.settings.SoundScreen
 import dev.musicapp.ui.player.LyricsScreen
+import dev.musicapp.ui.player.MiniPlayer
 import dev.musicapp.ui.detail.DetailScreen
 import dev.musicapp.ui.detail.DetailSource
 import dev.musicapp.ui.library.LibraryScreen
@@ -232,45 +233,6 @@ fun MusicAppRoot(container: AppContainer) {
 
 private fun androidx.navigation.NavBackStackEntry.key(): String =
     arguments?.getString("key").orEmpty()
-
-@Composable
-private fun MiniPlayer(state: PlayerState, controller: PlayerController, onOpen: () -> Unit) {
-    val now = state.nowPlaying
-    if (now == null) {
-        Spacer(Modifier.navigationBarsPadding())
-        return
-    }
-    Surface(tonalElevation = 3.dp) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onOpen)
-                .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Artwork(now.artworkUri, Modifier.size(44.dp))
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(now.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                now.artist?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            IconButton(onClick = controller::previous) { Icon(Icons.Default.SkipPrevious, "Bài trước") }
-            IconButton(onClick = controller::togglePlay) {
-                if (state.isPlaying) Icon(Icons.Default.Pause, "Tạm dừng")
-                else Icon(Icons.Default.PlayArrow, "Phát")
-            }
-            IconButton(onClick = controller::next) { Icon(Icons.Default.SkipNext, "Bài tiếp") }
-        }
-    }
-}
 
 @Composable
 private fun PermissionScreen(onRequest: () -> Unit) {
