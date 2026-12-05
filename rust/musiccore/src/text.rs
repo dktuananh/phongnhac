@@ -29,6 +29,36 @@ pub fn fold(input: &str) -> String {
     out
 }
 
+/// Khoá sắp xếp: như [`fold`] nhưng các dãy số được đệm 0 bên trái để so sánh theo
+/// giá trị ("Bài 7" < "Bài 19") — sắp xếp tự nhiên.
+pub fn sort_key(input: &str) -> String {
+    fn flush(out: &mut String, digits: &mut String) {
+        if digits.is_empty() {
+            return;
+        }
+        let trimmed = digits.trim_start_matches('0');
+        let value = if trimmed.is_empty() { "0" } else { trimmed };
+        for _ in value.len()..10 {
+            out.push('0');
+        }
+        out.push_str(value);
+        digits.clear();
+    }
+    let folded = fold(input);
+    let mut out = String::with_capacity(folded.len() + 16);
+    let mut digits = String::new();
+    for c in folded.chars() {
+        if c.is_ascii_digit() {
+            digits.push(c);
+        } else {
+            flush(&mut out, &mut digits);
+            out.push(c);
+        }
+    }
+    flush(&mut out, &mut digits);
+    out
+}
+
 #[uniffi::export]
 pub fn fold_for_search(input: String) -> String {
     fold(&input)
@@ -36,7 +66,15 @@ pub fn fold_for_search(input: String) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::fold;
+    use super::{fold, sort_key};
+
+    #[test]
+    fn natural_sort_orders_numbers_by_value() {
+        assert!(sort_key("Biển Xa 7") < sort_key("Biển Xa 19"));
+        assert!(sort_key("Track 002") < sort_key("Track 10"));
+        assert!(sort_key("Đường") > sort_key("Dao") && sort_key("Đường") < sort_key("Hà Nội"));
+        assert_eq!(sort_key("Bài 007"), sort_key("bai 7"));
+    }
 
     #[test]
     fn removes_vietnamese_diacritics() {

@@ -6,12 +6,24 @@ Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI 
 
 ## Kiến trúc
 
-- `android/app` — UI Jetpack Compose + ViewModel. Package `dev.musicapp`.
+- `android/app` — package `dev.musicapp`:
+  - `MusicApp`/`AppContainer`: DI thủ công (không dùng Hilt). Lấy qua `context.appContainer`.
+  - `data/MediaStoreScanner`: danh sách file từ MediaStore → `MediaStoreEntry`.
+  - `data/LibraryRepository`: mọi lời gọi Rust (trên `Dispatchers.IO`), sync tăng dần, ContentObserver
+    tự quét lại (debounce 1,5 s). UI quan sát `version` và truy vấn lại khi nó tăng.
+  - `player/PlayerController`: bọc `MediaController`; `Track.toMediaItem()` (URI MediaStore + metadata từ tag Rust).
+  - `ui/`: `MusicAppRoot` (quyền, NavHost, mini player), `library/` (4 tab), `detail/` (album/nghệ sĩ/thư mục).
 - `android/playback` — `MusicService` (Media3 `MediaSessionService` + ExoPlayer), `PlayerConnection`.
   **Mọi thứ về phát nhạc nằm ở đây, bằng Kotlin/Media3. Không đưa phát nhạc vào Rust.**
 - `android/core-rust` — module Android chứa `.so` và binding Kotlin sinh tự động (package `dev.musicapp.core`).
-- `rust/musiccore` — lõi thư viện: đọc tag (`lofty`), SQLite (`rusqlite` bundled), tìm kiếm bỏ dấu.
-  Xuất API qua UniFFI proc-macro (`#[uniffi::export]`, `uniffi::Record`, `uniffi::Object`).
+- `rust/musiccore` — lõi thư viện:
+  - `sync.rs`: so `(path, size, mtime)` với DB, chỉ đọc tag file mới/đổi (song song, rayon), xoá file mất.
+    File đọc tag lỗi vẫn được thêm bằng dữ liệu MediaStore.
+  - `artwork.rs`: ảnh nhúng lưu một lần theo hash nội dung (`filesDir/artwork`), fallback cover.jpg/folder.jpg.
+  - `db.rs`: SQLite (WAL). Album/nghệ sĩ/thư mục **không có bảng riêng** — GROUP BY trên `tracks`
+    theo `album_key`/`artist_key`/`folder`. Sắp xếp theo cột `*_sort` (bỏ dấu + sắp xếp tự nhiên số).
+  - `text.rs`: `fold` (bỏ dấu, `đ`→`d`) và `sort_key` (fold + đệm số).
+  - Xuất API qua UniFFI proc-macro (`#[uniffi::export]`, `uniffi::Record`, `uniffi::Object`).
 - `rust/uniffi-bindgen` — binary sinh binding.
 
 Ranh giới Rust ↔ Kotlin giữ hẹp: Rust nhận đường dẫn/record, trả record. Không giữ đối tượng Android trong Rust.
@@ -53,6 +65,10 @@ $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
 
 ## Trạng thái
 
-Giai đoạn 0 (nền móng): màn hình thử nghiệm `Phase0Screen` — quét MediaStore, benchmark đọc tag
-Rust vs `MediaMetadataRetriever`, ghi SQLite, phát nhạc nền, tìm kiếm bỏ dấu.
-Tiếp theo: Giai đoạn 1 — thư viện nhạc (quét tăng dần, ảnh bìa, tab Bài hát/Album/Nghệ sĩ/Thư mục).
+- Giai đoạn 0 (xong): nền móng Rust ↔ Kotlin, phát nền. Benchmark emulator: Rust 35 ms/file vs
+  `MediaMetadataRetriever` 269 ms/file. MediaStore không đọc tag WAV → thông tin bài lấy từ tag Rust.
+- Giai đoạn 1 (xong): sync tăng dần + tự quét lại, ảnh bìa, tab Bài hát (4 kiểu sắp xếp)/Album/Nghệ sĩ/Thư mục,
+  màn chi tiết, mini player.
+- Tiếp theo — Giai đoạn 2 (phát nhạc): màn hình Đang phát đầy đủ (seekbar), hàng đợi (xem/kéo thả/phát tiếp theo),
+  xáo trộn/lặp, lưu & khôi phục hàng đợi + vị trí, hẹn giờ tắt.
+- Còn nợ: cuộn nhanh A–Z, danh sách >10k bài nên phân trang (hiện tải hết một lần), tách nhiều nghệ sĩ ("feat.").

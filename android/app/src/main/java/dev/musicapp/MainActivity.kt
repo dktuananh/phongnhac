@@ -4,18 +4,17 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.musicapp.ui.MusicAppRoot
 import dev.musicapp.ui.MusicTheme
-import dev.musicapp.ui.Phase0Screen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val container = appContainer
         setContent {
             MusicTheme {
-                val vm: Phase0ViewModel = viewModel()
-                Phase0Screen(vm)
+                MusicAppRoot(container)
             }
         }
     }

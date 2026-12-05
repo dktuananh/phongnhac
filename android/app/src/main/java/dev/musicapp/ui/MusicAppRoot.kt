@@ -1,0 +1,176 @@
+package dev.musicapp.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import dev.musicapp.AppContainer
+import dev.musicapp.player.PlayerController
+import dev.musicapp.player.PlayerState
+import dev.musicapp.ui.components.Artwork
+import dev.musicapp.ui.detail.DetailScreen
+import dev.musicapp.ui.detail.DetailSource
+import dev.musicapp.ui.library.LibraryScreen
+
+private object Routes {
+    const val LIBRARY = "library"
+    const val ALBUM = "album/{key}"
+    const val ARTIST = "artist/{key}"
+    const val FOLDER = "folder/{key}"
+
+    fun album(key: String) = "album/${Uri.encode(key)}"
+    fun artist(key: String) = "artist/${Uri.encode(key)}"
+    fun folder(path: String) = "folder/${Uri.encode(path)}"
+}
+
+@Composable
+fun MusicAppRoot(container: AppContainer) {
+    val context = LocalContext.current
+    var granted by remember { mutableStateOf(hasAudioPermission(context)) }
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { granted = hasAudioPermission(context) }
+
+    LaunchedEffect(granted) {
+        container.player.connect()
+        if (granted) {
+            container.library.startObserving()
+            container.library.requestSync()
+        }
+    }
+
+    if (!granted) {
+        PermissionScreen { launcher.launch(requiredPermissions()) }
+        return
+    }
+
+    val nav = rememberNavController()
+    val player by container.player.state.collectAsStateWithLifecycle()
+    val keyArg = listOf(navArgument("key") { type = NavType.StringType })
+
+    Column(Modifier.fillMaxSize()) {
+        NavHost(nav, startDestination = Routes.LIBRARY, modifier = Modifier.weight(1f)) {
+            composable(Routes.LIBRARY) {
+                LibraryScreen(
+                    container = container,
+                    onOpenAlbum = { nav.navigate(Routes.album(it)) },
+                    onOpenArtist = { nav.navigate(Routes.artist(it)) },
+                    onOpenFolder = { nav.navigate(Routes.folder(it)) },
+                )
+            }
+            composable(Routes.ALBUM, keyArg) { entry ->
+                DetailScreen(container, DetailSource.Album(entry.key()), onBack = { nav.popBackStack() })
+            }
+            composable(Routes.ARTIST, keyArg) { entry ->
+                DetailScreen(container, DetailSource.Artist(entry.key()), onBack = { nav.popBackStack() })
+            }
+            composable(Routes.FOLDER, keyArg) { entry ->
+                DetailScreen(container, DetailSource.Folder(entry.key()), onBack = { nav.popBackStack() })
+            }
+        }
+        MiniPlayer(player, container.player)
+    }
+}
+
+private fun androidx.navigation.NavBackStackEntry.key(): String =
+    arguments?.getString("key").orEmpty()
+
+@Composable
+private fun MiniPlayer(state: PlayerState, controller: PlayerController) {
+    val now = state.nowPlaying
+    if (now == null) {
+        Spacer(Modifier.navigationBarsPadding())
+        return
+    }
+    Surface(tonalElevation = 3.dp) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Artwork(now.artworkUri, Modifier.size(44.dp))
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(now.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                now.artist?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            IconButton(onClick = controller::previous) { Icon(Icons.Default.SkipPrevious, "Bài trước") }
+            IconButton(onClick = controller::togglePlay) {
+                if (state.isPlaying) Icon(Icons.Default.Pause, "Tạm dừng")
+                else Icon(Icons.Default.PlayArrow, "Phát")
+            }
+            IconButton(onClick = controller::next) { Icon(Icons.Default.SkipNext, "Bài tiếp") }
+        }
+    }
+}
+
+@Composable
+private fun PermissionScreen(onRequest: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().safeDrawingPadding().padding(32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            Icons.Default.LibraryMusic,
+            contentDescription = null,
+            modifier = Modifier.size(72.dp),
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Text("Cho phép đọc nhạc trên máy", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "App chỉ đọc các file nhạc có sẵn trên máy để phát offline. Không có gì được gửi lên mạng.",
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Button(onClick = onRequest) { Text("Cấp quyền") }
+    }
+}

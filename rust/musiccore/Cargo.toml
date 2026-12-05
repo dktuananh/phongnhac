@@ -16,3 +16,4 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 rayon = "1.10"
 thiserror = "2"
 unicode-normalization = "0.1"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }

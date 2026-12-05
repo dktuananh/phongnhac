@@ -1,0 +1,274 @@
+//! Đồng bộ thư viện với danh sách file từ MediaStore — quét TĂNG DẦN:
+//! chỉ đọc tag của file mới hoặc đã đổi (size/mtime), xoá file không còn.
+
+use std::collections::{HashMap, HashSet};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Instant;
+
+use rayon::prelude::*;
+use rusqlite::params;
+
+use crate::artwork::{folder_cover, store_embedded};
+use crate::db::MusicLibrary;
+use crate::error::CoreError;
+use crate::tags::{parse_file, TrackMeta};
+use crate::text::{fold, sort_key};
+
+/// Một file nhạc theo MediaStore (nguồn danh sách file + dữ liệu dự phòng khi tag lỗi).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct MediaStoreEntry {
+    pub media_id: i64,
+    pub path: String,
+    pub size: u64,
+    pub modified_s: i64,
+    pub added_s: i64,
+    pub duration_ms: u64,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
+pub struct SyncReport {
+    pub total: u32,
+    pub added: u32,
+    pub updated: u32,
+    pub removed: u32,
+    pub unchanged: u32,
+    /// File đọc tag lỗi — vẫn được thêm vào thư viện bằng dữ liệu MediaStore.
+    pub tag_failures: u32,
+    pub elapsed_ms: u64,
+}
+
+#[uniffi::export(callback_interface)]
+pub trait ScanListener: Send + Sync {
+    /// Gọi từ luồng nền, khoảng 100 lần cho mỗi lượt quét.
+    fn on_progress(&self, done: u32, total: u32);
+}
+
+struct Parsed {
+    entry: MediaStoreEntry,
+    is_new: bool,
+    meta: Option<TrackMeta>,
+    artwork: Option<String>,
+}
+
+fn non_empty(s: Option<&str>) -> Option<String> {
+    s.map(str::trim)
+        .filter(|v| !v.is_empty() && *v != "<unknown>")
+        .map(str::to_string)
+}
+
+/// Khoá nhóm album: (nghệ sĩ album || nghệ sĩ) + tên album, đã bỏ dấu.
+pub(crate) fn album_key(album_artist: Option<&str>, artist: Option<&str>, album: Option<&str>) -> String {
+    format!(
+        "{}\u{1f}{}",
+        fold(album_artist.or(artist).unwrap_or("")),
+        fold(album.unwrap_or(""))
+    )
+}
+
+impl MusicLibrary {
+    pub(crate) fn sync_impl(
+        &self,
+        entries: Vec<MediaStoreEntry>,
+        art_dir: &Path,
+        listener: Option<&dyn ScanListener>,
+    ) -> Result<SyncReport, CoreError> {
+        let start = Instant::now();
+        let mut report = SyncReport::default();
+
+        // 1. Trạng thái hiện có trong DB.
+        let existing: HashMap<String, (u64, i64, i64)> = {
+            let conn = self.conn();
+            let mut stmt = conn.prepare("SELECT path, size, modified_s, media_id FROM tracks")?;
+            let rows = stmt.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, (r.get::<_, i64>(1)? as u64, r.get(2)?, r.get(3)?)))
+            })?;
+            rows.collect::<Result<_, _>>()?
+        };
+
+        // 2. Phân loại: mới / đã đổi / chỉ đổi media_id / không đổi.
+        let mut seen: HashSet<String> = HashSet::with_capacity(entries.len());
+        let mut to_parse = Vec::new();
+        let mut id_only = Vec::new();
+        for e in entries {
+            if !seen.insert(e.path.clone()) {
+                continue;
+            }
+            match existing.get(&e.path) {
+                Some(&(size, mtime, media_id)) if size == e.size && mtime == e.modified_s => {
+                    if media_id != e.media_id {
+                        id_only.push(e);
+                    }
+                    report.unchanged += 1;
+                }
+                Some(_) => to_parse.push((e, false)),
+                None => to_parse.push((e, true)),
+            }
+        }
+        let removed: Vec<&String> = existing.keys().filter(|p| !seen.contains(*p)).collect();
+        report.total = seen.len() as u32;
+
+        // 3. Đọc tag + ảnh bìa song song (không giữ khoá DB trong lúc này).
+        if !to_parse.is_empty() {
+            std::fs::create_dir_all(art_dir).map_err(|e| CoreError::Io { msg: e.to_string() })?;
+        }
+        let total = to_parse.len() as u32;
+        let step = (total / 100).max(1);
+        let done = AtomicU32::new(0);
+        if let Some(l) = listener {
+            l.on_progress(0, total);
+        }
+        let parsed: Vec<Parsed> = to_parse
+            .into_par_iter()
+            .map(|(entry, is_new)| {
+                let result = catch_unwind(AssertUnwindSafe(|| parse_file(&entry.path, true)))
+                    .unwrap_or_else(|_| Err("parser panic".to_string()));
+                let (meta, embedded) = match result {
+                    Ok((m, pic)) => (Some(m), pic),
+                    Err(_) => (None, None),
+                };
+                let artwork = embedded
+                    .and_then(|pic| store_embedded(art_dir, &pic))
+                    .or_else(|| Path::new(&entry.path).parent().and_then(folder_cover));
+                let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                if let Some(l) = listener {
+                    if n.is_multiple_of(step) || n == total {
+                        l.on_progress(n, total);
+                    }
+                }
+                Parsed { entry, is_new, meta, artwork }
+            })
+            .collect();
+
+        // 4. Ghi trong một transaction.
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        {
+            let mut upsert = tx.prepare_cached(UPSERT)?;
+            for p in &parsed {
+                if p.meta.is_none() {
+                    report.tag_failures += 1;
+                }
+                if p.is_new {
+                    report.added += 1;
+                } else {
+                    report.updated += 1;
+                }
+                write_row(&mut upsert, p)?;
+            }
+            let mut update_id =
+                tx.prepare_cached("UPDATE tracks SET media_id = ?1, added_s = ?2 WHERE path = ?3")?;
+            for e in &id_only {
+                update_id.execute(params![e.media_id, e.added_s, e.path])?;
+            }
+            let mut delete = tx.prepare_cached("DELETE FROM tracks WHERE path = ?1")?;
+            for path in &removed {
+                delete.execute([path])?;
+            }
+        }
+        tx.commit()?;
+        report.removed = removed.len() as u32;
+        report.elapsed_ms = start.elapsed().as_millis() as u64;
+        Ok(report)
+    }
+}
+
+#[uniffi::export]
+impl MusicLibrary {
+    /// Đồng bộ với danh sách file hiện có. `art_dir`: thư mục lưu ảnh bìa trích ra.
+    pub fn sync(
+        &self,
+        entries: Vec<MediaStoreEntry>,
+        art_dir: String,
+        listener: Box<dyn ScanListener>,
+    ) -> Result<SyncReport, CoreError> {
+        self.sync_impl(entries, Path::new(&art_dir), Some(listener.as_ref()))
+    }
+}
+
+const UPSERT: &str = r#"
+INSERT INTO tracks (
+    media_id, path, folder, size, modified_s, added_s, title, artist, album, album_artist,
+    genre, track_number, disc_number, year, duration_ms, bitrate_kbps, sample_rate, artwork,
+    tag_ok, album_key, artist_key, title_sort, artist_sort, album_sort, search_key)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+        ?19, ?20, ?21, ?22, ?23, ?24, ?25)
+ON CONFLICT(path) DO UPDATE SET
+    media_id = excluded.media_id, folder = excluded.folder, size = excluded.size,
+    modified_s = excluded.modified_s, added_s = excluded.added_s, title = excluded.title,
+    artist = excluded.artist, album = excluded.album, album_artist = excluded.album_artist,
+    genre = excluded.genre, track_number = excluded.track_number,
+    disc_number = excluded.disc_number, year = excluded.year, duration_ms = excluded.duration_ms,
+    bitrate_kbps = excluded.bitrate_kbps, sample_rate = excluded.sample_rate,
+    artwork = excluded.artwork, tag_ok = excluded.tag_ok, album_key = excluded.album_key,
+    artist_key = excluded.artist_key, title_sort = excluded.title_sort,
+    artist_sort = excluded.artist_sort, album_sort = excluded.album_sort,
+    search_key = excluded.search_key
+"#;
+
+fn write_row(stmt: &mut rusqlite::CachedStatement<'_>, p: &Parsed) -> Result<(), CoreError> {
+    let e = &p.entry;
+    let m = p.meta.as_ref();
+    let path = Path::new(&e.path);
+    let file_stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| e.path.clone());
+    let folder = path
+        .parent()
+        .map(|d| d.to_string_lossy().into_owned())
+        .unwrap_or_default();
+
+    let title = non_empty(m.and_then(|m| m.title.as_deref()))
+        .or_else(|| non_empty(e.title.as_deref()))
+        .unwrap_or_else(|| file_stem.clone());
+    let artist = non_empty(m.and_then(|m| m.artist.as_deref())).or_else(|| non_empty(e.artist.as_deref()));
+    // Album chỉ lấy từ tag: MediaStore điền tên thư mục khi file không có tag album.
+    let album = non_empty(m.and_then(|m| m.album.as_deref()));
+    let album_artist = non_empty(m.and_then(|m| m.album_artist.as_deref()));
+    let duration_ms = m.map(|m| m.duration_ms).filter(|d| *d > 0).unwrap_or(e.duration_ms);
+
+    let key = album_key(album_artist.as_deref(), artist.as_deref(), album.as_deref());
+    let artist_key = fold(artist.as_deref().unwrap_or(""));
+    let search_key = fold(
+        &[Some(title.as_str()), artist.as_deref(), album.as_deref(), album_artist.as_deref(), Some(&file_stem)]
+            .iter()
+            .flatten()
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
+
+    stmt.execute(params![
+        e.media_id,
+        e.path,
+        folder,
+        e.size as i64,
+        e.modified_s,
+        e.added_s,
+        title,
+        artist,
+        album,
+        album_artist,
+        m.and_then(|m| m.genre.clone()),
+        m.and_then(|m| m.track_number),
+        m.and_then(|m| m.disc_number),
+        m.and_then(|m| m.year),
+        duration_ms as i64,
+        m.and_then(|m| m.bitrate_kbps),
+        m.and_then(|m| m.sample_rate),
+        p.artwork,
+        m.is_some(),
+        key,
+        artist_key,
+        sort_key(&title),
+        sort_key(artist.as_deref().unwrap_or("")),
+        sort_key(album.as_deref().unwrap_or("")),
+        search_key,
+    ])?;
+    Ok(())
+}

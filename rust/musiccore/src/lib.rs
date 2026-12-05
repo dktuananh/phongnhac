@@ -5,13 +5,19 @@
 
 uniffi::setup_scaffolding!();
 
+mod artwork;
 mod db;
 mod error;
+mod sync;
 mod tags;
 mod text;
 
-pub use db::MusicLibrary;
+#[cfg(test)]
+mod tests;
+
+pub use db::{AlbumSummary, ArtistSummary, FolderSummary, MusicLibrary, Track, TrackSort};
 pub use error::CoreError;
+pub use sync::{MediaStoreEntry, ScanListener, SyncReport};
 pub use tags::{read_track, scan_tags, ScanFailure, ScanReport, TrackMeta};
 pub use text::{fold, fold_for_search};
 

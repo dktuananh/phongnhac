@@ -1,11 +1,16 @@
+//! Cơ sở dữ liệu thư viện nhạc (SQLite, WAL) và các truy vấn cho UI.
+//!
+//! Album / nghệ sĩ / thư mục KHÔNG có bảng riêng: chúng được nhóm từ bảng `tracks`
+//! theo các cột khoá đã chuẩn hoá (`album_key`, `artist_key`, `folder`) có index.
+//! Cách này luôn nhất quán sau mỗi lần sync và đủ nhanh cho vài chục nghìn bài.
+
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use rusqlite::{params, params_from_iter, Connection, Row};
+use rusqlite::{params_from_iter, Connection, Row};
 
 use crate::error::CoreError;
-use crate::tags::TrackMeta;
-use crate::text::fold;
+use crate::text::{fold, sort_key};
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE tracks (
@@ -28,21 +33,122 @@ CREATE INDEX idx_tracks_album ON tracks(album_artist, album, disc_number, track_
 CREATE INDEX idx_tracks_artist ON tracks(artist);
 "#;
 
-const TRACK_COLUMNS: &str = "path, title, artist, album, album_artist, genre, track_number, \
-     disc_number, duration_ms, bitrate_kbps, sample_rate, has_artwork";
-
-const UPSERT: &str = r#"
-INSERT INTO tracks (path, title, artist, album, album_artist, genre, track_number,
-                    disc_number, duration_ms, bitrate_kbps, sample_rate, has_artwork, search_key)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
-ON CONFLICT(path) DO UPDATE SET
-    title = excluded.title, artist = excluded.artist, album = excluded.album,
-    album_artist = excluded.album_artist, genre = excluded.genre,
-    track_number = excluded.track_number, disc_number = excluded.disc_number,
-    duration_ms = excluded.duration_ms, bitrate_kbps = excluded.bitrate_kbps,
-    sample_rate = excluded.sample_rate, has_artwork = excluded.has_artwork,
-    search_key = excluded.search_key
+/// v2 (Giai đoạn 1): bảng tracks đầy đủ cho sync tăng dần. Dữ liệu v1 chỉ là dữ liệu thử
+/// của Giai đoạn 0 nên được bỏ; lần sync kế tiếp sẽ quét lại toàn bộ.
+const SCHEMA_V2: &str = r#"
+DROP TABLE IF EXISTS tracks;
+CREATE TABLE tracks (
+    id            INTEGER PRIMARY KEY,
+    media_id      INTEGER NOT NULL,
+    path          TEXT    NOT NULL UNIQUE,
+    folder        TEXT    NOT NULL,
+    size          INTEGER NOT NULL,
+    modified_s    INTEGER NOT NULL,
+    added_s       INTEGER NOT NULL,
+    title         TEXT    NOT NULL,
+    artist        TEXT,
+    album         TEXT,
+    album_artist  TEXT,
+    genre         TEXT,
+    track_number  INTEGER,
+    disc_number   INTEGER,
+    year          INTEGER,
+    duration_ms   INTEGER NOT NULL,
+    bitrate_kbps  INTEGER,
+    sample_rate   INTEGER,
+    artwork       TEXT,
+    tag_ok        INTEGER NOT NULL,
+    album_key     TEXT    NOT NULL,
+    artist_key    TEXT    NOT NULL,
+    title_sort    TEXT    NOT NULL,
+    artist_sort   TEXT    NOT NULL,
+    album_sort    TEXT    NOT NULL,
+    search_key    TEXT    NOT NULL
+);
+CREATE INDEX idx_tracks_album_key  ON tracks(album_key);
+CREATE INDEX idx_tracks_artist_key ON tracks(artist_key);
+CREATE INDEX idx_tracks_folder     ON tracks(folder);
+CREATE INDEX idx_tracks_title_sort ON tracks(title_sort);
 "#;
+
+pub(crate) const TRACK_COLUMNS: &str = "id, media_id, path, title, artist, album, album_artist, \
+     genre, track_number, disc_number, year, duration_ms, artwork, album_key, artist_key, folder";
+
+/// Một bài trong thư viện, đã hợp nhất tag (Rust) với dữ liệu dự phòng từ MediaStore.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Track {
+    pub id: i64,
+    /// `_ID` của MediaStore — dùng để tạo content URI khi phát.
+    pub media_id: i64,
+    pub path: String,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub genre: Option<String>,
+    pub track_number: Option<u32>,
+    pub disc_number: Option<u32>,
+    pub year: Option<u32>,
+    pub duration_ms: u64,
+    /// Đường dẫn tuyệt đối tới file ảnh bìa (nếu có).
+    pub artwork: Option<String>,
+    pub album_key: String,
+    pub artist_key: String,
+    pub folder: String,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct AlbumSummary {
+    pub key: String,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub year: Option<u32>,
+    pub track_count: u32,
+    pub duration_ms: u64,
+    pub artwork: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ArtistSummary {
+    pub key: String,
+    pub name: Option<String>,
+    pub album_count: u32,
+    pub track_count: u32,
+    pub artwork: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FolderSummary {
+    pub path: String,
+    pub name: String,
+    pub track_count: u32,
+    pub artwork: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TrackSort {
+    Title,
+    Artist,
+    Album,
+    RecentlyAdded,
+}
+
+impl TrackSort {
+    fn order_by(self) -> &'static str {
+        match self {
+            TrackSort::Title => "title_sort, artist_sort",
+            TrackSort::Artist => {
+                "artist_sort, album_sort, COALESCE(disc_number, 1), COALESCE(track_number, 9999), title_sort"
+            }
+            TrackSort::Album => {
+                "album_sort, COALESCE(disc_number, 1), COALESCE(track_number, 9999), title_sort"
+            }
+            TrackSort::RecentlyAdded => "added_s DESC, title_sort",
+        }
+    }
+}
+
+const ALBUM_ORDER: &str = "COALESCE(disc_number, 1), COALESCE(track_number, 9999), title_sort";
 
 /// Cơ sở dữ liệu thư viện nhạc (SQLite, WAL).
 #[derive(uniffi::Object)]
@@ -51,7 +157,7 @@ pub struct MusicLibrary {
 }
 
 impl MusicLibrary {
-    fn conn(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -61,44 +167,61 @@ impl MusicLibrary {
             conn.execute_batch(SCHEMA_V1)?;
             conn.pragma_update(None, "user_version", 1)?;
         }
+        if version < 2 {
+            conn.execute_batch(SCHEMA_V2)?;
+            conn.pragma_update(None, "user_version", 2)?;
+        }
+        if version < 3 {
+            // v3: khoá sắp xếp tự nhiên (đệm số). Xoá dữ liệu để lần sync sau tính lại toàn bộ;
+            // ảnh bìa trên đĩa vẫn giữ nên quét lại nhanh.
+            conn.execute_batch("DELETE FROM tracks;")?;
+            conn.pragma_update(None, "user_version", 3)?;
+        }
         Ok(())
     }
 
-    fn search_key(t: &TrackMeta) -> String {
-        let file_name = Path::new(&t.path)
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let parts = [
-            t.title.as_deref(),
-            t.artist.as_deref(),
-            t.album.as_deref(),
-            t.album_artist.as_deref(),
-            Some(file_name.as_str()),
-        ];
-        fold(&parts.iter().flatten().copied().collect::<Vec<_>>().join(" "))
+    pub(crate) fn row_to_track(r: &Row<'_>) -> rusqlite::Result<Track> {
+        Ok(Track {
+            id: r.get(0)?,
+            media_id: r.get(1)?,
+            path: r.get(2)?,
+            title: r.get(3)?,
+            artist: r.get(4)?,
+            album: r.get(5)?,
+            album_artist: r.get(6)?,
+            genre: r.get(7)?,
+            track_number: r.get(8)?,
+            disc_number: r.get(9)?,
+            year: r.get(10)?,
+            duration_ms: r.get::<_, i64>(11)? as u64,
+            artwork: r.get(12)?,
+            album_key: r.get(13)?,
+            artist_key: r.get(14)?,
+            folder: r.get(15)?,
+        })
     }
 
-    fn row_to_track(r: &Row<'_>) -> rusqlite::Result<TrackMeta> {
-        Ok(TrackMeta {
-            path: r.get(0)?,
-            title: r.get(1)?,
-            artist: r.get(2)?,
-            album: r.get(3)?,
-            album_artist: r.get(4)?,
-            genre: r.get(5)?,
-            track_number: r.get(6)?,
-            disc_number: r.get(7)?,
-            duration_ms: r.get::<_, i64>(8)? as u64,
-            bitrate_kbps: r.get(9)?,
-            sample_rate: r.get(10)?,
-            has_artwork: r.get(11)?,
-        })
+    fn query_tracks(&self, where_clause: &str, order: &str, arg: Option<&str>) -> Result<Vec<Track>, CoreError> {
+        let sql = format!("SELECT {TRACK_COLUMNS} FROM tracks {where_clause} ORDER BY {order}");
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let rows = match arg {
+            Some(a) => stmt.query_map([a], Self::row_to_track)?.collect::<Result<Vec<_>, _>>()?,
+            None => stmt.query_map([], Self::row_to_track)?.collect::<Result<Vec<_>, _>>()?,
+        };
+        Ok(rows)
     }
 }
 
 fn escape_like(s: &str) -> String {
     s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+}
+
+fn folder_name(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string())
 }
 
 #[uniffi::export]
@@ -115,34 +238,6 @@ impl MusicLibrary {
         }))
     }
 
-    /// Thêm hoặc cập nhật bài theo `path`, trong một transaction.
-    pub fn upsert_tracks(&self, tracks: Vec<TrackMeta>) -> Result<u32, CoreError> {
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        {
-            let mut stmt = tx.prepare_cached(UPSERT)?;
-            for t in &tracks {
-                stmt.execute(params![
-                    t.path,
-                    t.title,
-                    t.artist,
-                    t.album,
-                    t.album_artist,
-                    t.genre,
-                    t.track_number,
-                    t.disc_number,
-                    t.duration_ms as i64,
-                    t.bitrate_kbps,
-                    t.sample_rate,
-                    t.has_artwork,
-                    Self::search_key(t),
-                ])?;
-            }
-        }
-        tx.commit()?;
-        Ok(tracks.len() as u32)
-    }
-
     pub fn track_count(&self) -> Result<u64, CoreError> {
         let n: i64 = self
             .conn()
@@ -150,11 +245,87 @@ impl MusicLibrary {
         Ok(n as u64)
     }
 
+    pub fn tracks(&self, sort: TrackSort) -> Result<Vec<Track>, CoreError> {
+        self.query_tracks("", sort.order_by(), None)
+    }
+
+    pub fn album_tracks(&self, album_key: String) -> Result<Vec<Track>, CoreError> {
+        self.query_tracks("WHERE album_key = ?1", ALBUM_ORDER, Some(&album_key))
+    }
+
+    pub fn artist_tracks(&self, artist_key: String) -> Result<Vec<Track>, CoreError> {
+        let order = format!("album_sort, {ALBUM_ORDER}");
+        self.query_tracks("WHERE artist_key = ?1", &order, Some(&artist_key))
+    }
+
+    pub fn folder_tracks(&self, folder: String) -> Result<Vec<Track>, CoreError> {
+        self.query_tracks("WHERE folder = ?1", "path", Some(&folder))
+    }
+
+    pub fn albums(&self) -> Result<Vec<AlbumSummary>, CoreError> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT album_key, MAX(album), MAX(COALESCE(album_artist, artist)), MAX(year),
+                    COUNT(*), SUM(duration_ms), MAX(artwork)
+             FROM tracks GROUP BY album_key
+             ORDER BY (MAX(album) IS NULL), MIN(album_sort), MIN(artist_sort)",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(AlbumSummary {
+                key: r.get(0)?,
+                title: r.get(1)?,
+                artist: r.get(2)?,
+                year: r.get(3)?,
+                track_count: r.get(4)?,
+                duration_ms: r.get::<_, i64>(5)? as u64,
+                artwork: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn artists(&self) -> Result<Vec<ArtistSummary>, CoreError> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT artist_key, MAX(artist), COUNT(DISTINCT album_key), COUNT(*), MAX(artwork)
+             FROM tracks GROUP BY artist_key
+             ORDER BY (MAX(artist) IS NULL), MIN(artist_sort)",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(ArtistSummary {
+                key: r.get(0)?,
+                name: r.get(1)?,
+                album_count: r.get(2)?,
+                track_count: r.get(3)?,
+                artwork: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn folders(&self) -> Result<Vec<FolderSummary>, CoreError> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT folder, COUNT(*), MAX(artwork) FROM tracks GROUP BY folder",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let path: String = r.get(0)?;
+            Ok(FolderSummary {
+                name: folder_name(&path),
+                path,
+                track_count: r.get(1)?,
+                artwork: r.get(2)?,
+            })
+        })?;
+        let mut folders = rows.collect::<Result<Vec<_>, _>>()?;
+        folders.sort_by_cached_key(|f| (sort_key(&f.name), sort_key(&f.path)));
+        Ok(folders)
+    }
+
     /// Tìm theo mọi từ trong `query` (không phân biệt dấu/hoa thường).
-    /// Giai đoạn 0 dùng LIKE; sẽ chuyển sang FTS5 ở giai đoạn 3.
-    pub fn search(&self, query: String, limit: u32) -> Result<Vec<TrackMeta>, CoreError> {
-        let folded = fold(&query);
-        let patterns: Vec<String> = folded
+    /// Dùng LIKE; sẽ chuyển sang FTS5 ở giai đoạn 3.
+    pub fn search(&self, query: String, limit: u32) -> Result<Vec<Track>, CoreError> {
+        let patterns: Vec<String> = fold(&query)
             .split_whitespace()
             .map(|t| format!("%{}%", escape_like(t)))
             .collect();
@@ -166,66 +337,11 @@ impl MusicLibrary {
             .collect::<Vec<_>>()
             .join(" AND ");
         let sql = format!(
-            "SELECT {TRACK_COLUMNS} FROM tracks WHERE {clauses} \
-             ORDER BY title COLLATE NOCASE LIMIT {limit}"
+            "SELECT {TRACK_COLUMNS} FROM tracks WHERE {clauses} ORDER BY title_sort LIMIT {limit}"
         );
         let conn = self.conn();
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(patterns.iter()), Self::row_to_track)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn temp_db(name: &str) -> String {
-        let p = std::env::temp_dir().join(format!("musiccore-{}-{name}.db", std::process::id()));
-        for ext in ["", "-wal", "-shm"] {
-            std::fs::remove_file(format!("{}{ext}", p.display())).ok();
-        }
-        p.to_string_lossy().into_owned()
-    }
-
-    fn track(path: &str, title: &str, artist: &str) -> TrackMeta {
-        TrackMeta {
-            path: path.into(),
-            title: Some(title.into()),
-            artist: Some(artist.into()),
-            album: None,
-            album_artist: None,
-            genre: None,
-            track_number: Some(1),
-            disc_number: None,
-            duration_ms: 200_000,
-            bitrate_kbps: Some(320),
-            sample_rate: Some(44_100),
-            has_artwork: false,
-        }
-    }
-
-    #[test]
-    fn upsert_is_idempotent_by_path() {
-        let lib = MusicLibrary::open(temp_db("upsert")).unwrap();
-        lib.upsert_tracks(vec![track("/m/a.mp3", "A", "X")]).unwrap();
-        lib.upsert_tracks(vec![track("/m/a.mp3", "A2", "X")]).unwrap();
-        assert_eq!(lib.track_count().unwrap(), 1);
-        assert_eq!(lib.search("a2".into(), 10).unwrap()[0].title.as_deref(), Some("A2"));
-    }
-
-    #[test]
-    fn search_ignores_vietnamese_diacritics() {
-        let lib = MusicLibrary::open(temp_db("search")).unwrap();
-        lib.upsert_tracks(vec![
-            track("/m/1.mp3", "Hãy Trao Cho Anh", "Sơn Tùng M-TP"),
-            track("/m/2.mp3", "Đi Theo Bóng Mặt Trời", "Đen Vâu"),
-        ])
-        .unwrap();
-        let hits = lib.search("son tung".into(), 10).unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].path, "/m/1.mp3");
-        assert_eq!(lib.search("den vau mat troi".into(), 10).unwrap().len(), 1);
-        assert!(lib.search("100%".into(), 10).unwrap().is_empty());
     }
 }

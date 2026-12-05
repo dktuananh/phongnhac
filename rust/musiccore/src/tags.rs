@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::time::Instant;
 
+use lofty::picture::{MimeType, PictureType};
 use lofty::prelude::*;
 use lofty::tag::ItemKey;
 use rayon::prelude::*;
@@ -17,6 +18,7 @@ pub struct TrackMeta {
     pub genre: Option<String>,
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,
+    pub year: Option<u32>,
     pub duration_ms: u64,
     pub bitrate_kbps: Option<u32>,
     pub sample_rate: Option<u32>,
@@ -45,13 +47,53 @@ fn clean_str(s: Option<&str>) -> Option<String> {
     clean(s.map(Cow::Borrowed))
 }
 
+/// Ảnh bìa nhúng trong file: dữ liệu + đuôi file phù hợp.
+pub(crate) struct EmbeddedPicture {
+    pub data: Vec<u8>,
+    pub ext: &'static str,
+}
+
+fn picture_ext(mime: Option<&MimeType>) -> &'static str {
+    match mime {
+        Some(MimeType::Png) => "png",
+        Some(MimeType::Bmp) => "bmp",
+        Some(MimeType::Gif) => "gif",
+        Some(MimeType::Tiff) => "tiff",
+        _ => "jpg",
+    }
+}
+
 /// Đọc tag + thông số âm thanh của một file.
 pub fn read_track(path: &str) -> Result<TrackMeta, String> {
+    parse_file(path, false).map(|(meta, _)| meta)
+}
+
+/// Đọc tag; nếu `with_picture` thì lấy thêm ảnh bìa (ưu tiên Front Cover).
+pub(crate) fn parse_file(
+    path: &str,
+    with_picture: bool,
+) -> Result<(TrackMeta, Option<EmbeddedPicture>), String> {
     let tagged = lofty::read_from_path(path).map_err(|e| e.to_string())?;
     let props = tagged.properties();
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
 
-    Ok(TrackMeta {
+    let picture = if with_picture {
+        tag.and_then(|t| {
+            let pics = t.pictures();
+            pics.iter()
+                .find(|p| p.pic_type() == PictureType::CoverFront)
+                .or_else(|| pics.first())
+                .filter(|p| !p.data().is_empty())
+                .map(|p| EmbeddedPicture {
+                    data: p.data().to_vec(),
+                    ext: picture_ext(p.mime_type()),
+                })
+        })
+    } else {
+        None
+    };
+
+    let meta = TrackMeta {
         path: path.to_string(),
         title: clean(tag.and_then(|t| t.title())),
         artist: clean(tag.and_then(|t| t.artist())),
@@ -60,11 +102,13 @@ pub fn read_track(path: &str) -> Result<TrackMeta, String> {
         genre: clean(tag.and_then(|t| t.genre())),
         track_number: tag.and_then(|t| t.track()),
         disc_number: tag.and_then(|t| t.disk()),
+        year: tag.and_then(|t| t.year()),
         duration_ms: props.duration().as_millis() as u64,
         bitrate_kbps: props.audio_bitrate(),
         sample_rate: props.sample_rate(),
         has_artwork: tag.is_some_and(|t| !t.pictures().is_empty()),
-    })
+    };
+    Ok((meta, picture))
 }
 
 /// Đọc tag song song cho nhiều file. File lỗi (kể cả panic trong parser)
