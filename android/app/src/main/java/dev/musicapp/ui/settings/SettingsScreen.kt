@@ -16,7 +16,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -45,6 +47,7 @@ import dev.musicapp.core.coreVersion
 import dev.musicapp.data.ScanSettings
 import dev.musicapp.data.ScanState
 import java.io.File
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -148,6 +151,35 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
                             )
                         }
                         TextButton(onClick = { library.settings.includeFolder(path) }) { Text("Hiện lại") }
+                    }
+                }
+            }
+
+            item { SectionTitle("Lịch sử nghe") }
+            item {
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    Text(
+                        "Dùng cho \"Nghe gần đây\" và \"Nghe nhiều\". Chỉ lưu trên máy.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    var confirm by remember { mutableStateOf(false) }
+                    OutlinedButton(onClick = { confirm = true }, modifier = Modifier.padding(top = 8.dp)) {
+                        Text("Xoá lịch sử nghe")
+                    }
+                    if (confirm) {
+                        AlertDialog(
+                            onDismissRequest = { confirm = false },
+                            title = { Text("Xoá lịch sử nghe?") },
+                            text = { Text("\"Nghe gần đây\" và \"Nghe nhiều\" sẽ trống. Playlist và Yêu thích giữ nguyên.") },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    confirm = false
+                                    container.appScope.launch { runCatching { library.clearHistory() } }
+                                }) { Text("Xoá") }
+                            },
+                            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Huỷ") } },
+                        )
                     }
                 }
             }

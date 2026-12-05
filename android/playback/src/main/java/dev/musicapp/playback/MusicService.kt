@@ -3,6 +3,7 @@ package dev.musicapp.playback
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -32,6 +33,7 @@ import kotlinx.coroutines.launch
  * nút tai nghe/Bluetooth, audio focus. Service còn:
  * - lưu hàng đợi + vị trí (qua [QueueStore]) và khôi phục khi tạo lại / khi hệ thống yêu cầu tiếp tục phát,
  * - hẹn giờ tắt (lệnh [PlaybackCommands.SET_SLEEP_TIMER]),
+ * - ghi lượt nghe (qua [PlayHistory]) khi một bài đã phát đủ lâu,
  * - tự bỏ qua bài lỗi (file bị xoá/hỏng).
  */
 @OptIn(UnstableApi::class) // pauseAtEndOfMediaItems
@@ -40,6 +42,7 @@ class MusicService : MediaSessionService() {
     private var session: MediaSession? = null
     private lateinit var player: ExoPlayer
     private lateinit var store: QueueStore
+    private lateinit var history: PlayHistory
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var saveJob: Job? = null
@@ -49,7 +52,9 @@ class MusicService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        store = (application as PlaybackHost).queueStore
+        val host = application as PlaybackHost
+        store = host.queueStore
+        history = host.playHistory
         player = ExoPlayer.Builder(this)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -112,6 +117,10 @@ class MusicService : MediaSessionService() {
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
+            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) playCounter.newItem()
+            if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED)) {
+                playCounter.update()
+            }
             if (!restored) return
             when {
                 events.containsAny(
@@ -182,7 +191,7 @@ class MusicService : MediaSessionService() {
             block()
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            Log.w(TAG, "Không lưu được hàng đợi", e)
+            Log.w(TAG, "Không lưu được hàng đợi/lượt nghe", e)
         }
     }
 
@@ -194,6 +203,52 @@ class MusicService : MediaSessionService() {
                 delay(15_000)
                 saveNow(full = false)
             }
+        }
+    }
+
+    // ---------- Đếm lượt nghe ----------
+
+    /** Cộng dồn thời gian thực sự phát của bài hiện tại; đủ ngưỡng thì ghi một lượt (mỗi lần phát một lượt). */
+    private val playCounter = object {
+        private var listenedMs = 0L
+        private var playingSince = 0L
+        private var counted = false
+        private var job: Job? = null
+
+        fun newItem() {
+            listenedMs = 0
+            playingSince = 0
+            counted = false
+        }
+
+        fun update() {
+            val now = SystemClock.elapsedRealtime()
+            if (player.isPlaying && playingSince == 0L) {
+                playingSince = now
+            } else if (!player.isPlaying && playingSince != 0L) {
+                listenedMs += now - playingSince
+                playingSince = 0
+            }
+            job?.cancel()
+            if (!player.isPlaying || counted) return
+            job = scope.launch {
+                while (!counted) {
+                    val elapsed = listenedMs + (SystemClock.elapsedRealtime() - playingSince)
+                    val need = threshold() - elapsed
+                    if (need > 0) {
+                        delay(need)
+                        continue
+                    }
+                    counted = true
+                    val id = player.currentMediaItem?.mediaId ?: break
+                    persist { history.recordPlay(id) }
+                }
+            }
+        }
+
+        private fun threshold(): Long {
+            val d = player.duration
+            return if (d == C.TIME_UNSET || d <= 0) PLAY_THRESHOLD_MS else minOf(PLAY_THRESHOLD_MS, d / 2)
         }
     }
 
@@ -256,10 +311,17 @@ class MusicService : MediaSessionService() {
             val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                 .add(SessionCommand(PlaybackCommands.SET_SLEEP_TIMER, Bundle.EMPTY))
                 .build()
-            return MediaSession.ConnectionResult.accept(
-                commands,
-                MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS,
-            )
+            // Controller của notification quyết định những gì phát lên MediaSession của hệ thống.
+            // Không cho nó đọc timeline → hàng đợi (có thể 10.000+ bài) không bị gửi qua binder:
+            // tiến trình Bluetooth (AVRCP) đọc cả hàng đợi đó và hết bộ nhớ (đã gặp trên emulator).
+            val playerCommands = if (session.isMediaNotificationController(controller)) {
+                MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                    .remove(Player.COMMAND_GET_TIMELINE)
+                    .build()
+            } else {
+                MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+            }
+            return MediaSession.ConnectionResult.accept(commands, playerCommands)
         }
 
         override fun onCustomCommand(
@@ -294,5 +356,6 @@ class MusicService : MediaSessionService() {
     private companion object {
         const val TAG = "MusicService"
         const val FADE_MS = 5_000L
+        const val PLAY_THRESHOLD_MS = 30_000L
     }
 }

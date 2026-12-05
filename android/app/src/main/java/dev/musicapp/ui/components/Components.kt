@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
 import dev.musicapp.core.Track
 import java.io.File
+import kotlinx.coroutines.flow.StateFlow
 
 const val UNKNOWN_ARTIST = "Nghệ sĩ không rõ"
 const val UNKNOWN_ALBUM = "Album không rõ"
@@ -51,7 +52,13 @@ class TrackActions(
     val addToQueue: (Track) -> Unit,
     val openAlbum: (Track) -> Unit,
     val openArtist: (Track) -> Unit,
+    val addToPlaylist: (List<Track>) -> Unit,
+    val setFavorite: (Track, Boolean) -> Unit,
+    val favoriteIds: StateFlow<Set<Long>>,
 )
+
+/** Mục thêm vào menu ⋮ của bài theo ngữ cảnh (vd "Xoá khỏi playlist"). */
+class MenuExtra(val label: String, val onClick: () -> Unit)
 
 val LocalTrackActions = staticCompositionLocalOf<TrackActions?> { null }
 
@@ -97,6 +104,8 @@ fun TrackRow(
     onClick: () -> Unit,
     showArtwork: Boolean = true,
     subtitle: String = listOfNotNull(track.artist ?: UNKNOWN_ARTIST, track.album).joinToString(" · "),
+    menuExtras: List<MenuExtra> = emptyList(),
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -137,27 +146,32 @@ fun TrackRow(
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        LocalTrackActions.current?.let { TrackMenu(track, it) }
+        LocalTrackActions.current?.let { TrackMenu(track, it, menuExtras) }
+        trailing?.invoke()
     }
 }
 
 @Composable
-private fun TrackMenu(track: Track, actions: TrackActions) {
+private fun TrackMenu(track: Track, actions: TrackActions, extras: List<MenuExtra>) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, "Tuỳ chọn") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            listOf(
-                "Phát tiếp theo" to actions.playNext,
-                "Thêm vào hàng đợi" to actions.addToQueue,
-                "Đi tới album" to actions.openAlbum,
-                "Đi tới nghệ sĩ" to actions.openArtist,
-            ).forEach { (label, action) ->
+            val favorite = track.id in actions.favoriteIds.value
+            val items = listOf(
+                MenuExtra("Phát tiếp theo") { actions.playNext(track) },
+                MenuExtra("Thêm vào hàng đợi") { actions.addToQueue(track) },
+                MenuExtra("Thêm vào playlist…") { actions.addToPlaylist(listOf(track)) },
+                MenuExtra(if (favorite) "Bỏ yêu thích" else "Yêu thích") { actions.setFavorite(track, !favorite) },
+                MenuExtra("Đi tới album") { actions.openAlbum(track) },
+                MenuExtra("Đi tới nghệ sĩ") { actions.openArtist(track) },
+            ) + extras
+            items.forEach { item ->
                 DropdownMenuItem(
-                    text = { Text(label) },
+                    text = { Text(item.label) },
                     onClick = {
                         open = false
-                        action(track)
+                        item.onClick()
                     },
                 )
             }

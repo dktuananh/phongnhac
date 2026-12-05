@@ -59,6 +59,11 @@ import dev.musicapp.ui.settings.SettingsScreen
 import dev.musicapp.ui.detail.DetailScreen
 import dev.musicapp.ui.detail.DetailSource
 import dev.musicapp.ui.library.LibraryScreen
+import dev.musicapp.ui.library.SmartList
+import dev.musicapp.ui.search.SearchScreen
+import dev.musicapp.ui.components.AddToPlaylistDialog
+import dev.musicapp.core.Track
+import kotlinx.coroutines.launch
 
 private object Routes {
     const val LIBRARY = "library"
@@ -68,10 +73,15 @@ private object Routes {
     const val PLAYER = "player"
     const val QUEUE = "queue"
     const val SETTINGS = "settings"
+    const val SEARCH = "search"
+    const val PLAYLIST = "playlist/{id}"
+    const val SMART = "smart/{key}"
 
     fun album(key: String) = "album/${Uri.encode(key)}"
     fun artist(key: String) = "artist/${Uri.encode(key)}"
     fun folder(path: String) = "folder/${Uri.encode(path)}"
+    fun playlist(id: Long) = "playlist/$id"
+    fun smart(list: SmartList) = "smart/${list.name}"
 }
 
 @Composable
@@ -100,6 +110,8 @@ fun MusicAppRoot(container: AppContainer) {
     val keyArg = listOf(navArgument("key") { type = NavType.StringType })
 
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
+    var addToPlaylist by remember { mutableStateOf<List<Track>?>(null) }
+    LaunchedEffect(Unit) { container.library.loadFavorites() }
     val trackActions = remember(nav) {
         TrackActions(
             playNext = {
@@ -112,6 +124,16 @@ fun MusicAppRoot(container: AppContainer) {
             },
             openAlbum = { nav.navigate(Routes.album(it.albumKey)) },
             openArtist = { nav.navigate(Routes.artist(it.artistKey)) },
+            addToPlaylist = { addToPlaylist = it },
+            setFavorite = { track, favorite ->
+                container.appScope.launch { runCatching { container.library.setFavorite(track.id, favorite) } }
+                Toast.makeText(
+                    context,
+                    if (favorite) "Đã thêm vào Yêu thích" else "Đã bỏ khỏi Yêu thích",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            },
+            favoriteIds = container.library.favoriteIds,
         )
     }
 
@@ -125,7 +147,30 @@ fun MusicAppRoot(container: AppContainer) {
                         onOpenArtist = { nav.navigate(Routes.artist(it)) },
                         onOpenFolder = { nav.navigate(Routes.folder(it)) },
                         onOpenSettings = { nav.navigate(Routes.SETTINGS) },
+                        onOpenSearch = { nav.navigate(Routes.SEARCH) },
+                        onOpenPlaylist = { nav.navigate(Routes.playlist(it)) },
+                        onOpenSmartList = { nav.navigate(Routes.smart(it)) },
                     )
+                }
+                composable(Routes.SEARCH) {
+                    SearchScreen(
+                        container = container,
+                        onBack = { nav.popBackStack() },
+                        onOpenAlbum = { nav.navigate(Routes.album(it)) },
+                        onOpenArtist = { nav.navigate(Routes.artist(it)) },
+                    )
+                }
+                composable(Routes.PLAYLIST, listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                    val id = entry.arguments?.getLong("id") ?: 0L
+                    DetailScreen(container, DetailSource.Playlist(id), onBack = { nav.popBackStack() })
+                }
+                composable(Routes.SMART, keyArg) { entry ->
+                    val source = when (runCatching { SmartList.valueOf(entry.key()) }.getOrNull()) {
+                        SmartList.RECENT -> DetailSource.Recent
+                        SmartList.MOST_PLAYED -> DetailSource.MostPlayed
+                        else -> DetailSource.Favorites
+                    }
+                    DetailScreen(container, source, onBack = { nav.popBackStack() })
                 }
                 composable(Routes.ALBUM, keyArg) { entry ->
                     DetailScreen(container, DetailSource.Album(entry.key()), onBack = { nav.popBackStack() })
@@ -139,6 +184,10 @@ fun MusicAppRoot(container: AppContainer) {
                 composable(Routes.PLAYER) {
                     NowPlayingScreen(
                         controller = container.player,
+                        favoriteIds = container.library.favoriteIds,
+                        onSetFavorite = { id, fav ->
+                            container.appScope.launch { runCatching { container.library.setFavorite(id, fav) } }
+                        },
                         onClose = { nav.popBackStack() },
                         onOpenQueue = { nav.navigate(Routes.QUEUE) },
                         onOpenAlbum = { nav.navigate(Routes.album(it)) },
@@ -151,6 +200,9 @@ fun MusicAppRoot(container: AppContainer) {
                 composable(Routes.QUEUE) {
                     QueueScreen(container.player, onBack = { nav.popBackStack() })
                 }
+            }
+            addToPlaylist?.let { tracks ->
+                AddToPlaylistDialog(container, tracks) { addToPlaylist = null }
             }
             if (route != Routes.PLAYER && route != Routes.QUEUE) {
                 MiniPlayer(player, container.player) {

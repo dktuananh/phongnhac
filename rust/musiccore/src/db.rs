@@ -187,28 +187,104 @@ impl MusicLibrary {
             conn.execute_batch("UPDATE tracks SET modified_s = -1;")?;
             conn.pragma_update(None, "user_version", 5)?;
         }
+        if version < 6 {
+            // v6: playlist, yêu thích, lịch sử nghe, bảng nghệ sĩ đã tách. Điền track_artists
+            // từ cột artist hiện có (không cần quét lại).
+            let tx = conn.unchecked_transaction()?;
+            tx.execute_batch(crate::collections::SCHEMA_V6)?;
+            {
+                type Row6 = (i64, Option<String>, Option<String>, Option<String>);
+                let rows: Vec<Row6> = {
+                    let mut stmt = tx.prepare("SELECT id, artist, album_artist, album FROM tracks")?;
+                    let r = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+                    r.collect::<Result<_, _>>()?
+                };
+                let mut writer = crate::sync::ArtistWriter::new(&tx)?;
+                let mut set_keys =
+                    tx.prepare("UPDATE tracks SET artist_key = ?2, album_key = ?3 WHERE id = ?1")?;
+                for (id, artist, album_artist, album) in rows {
+                    let key = writer.write(id, artist.as_deref())?;
+                    let album_key =
+                        crate::sync::album_key(album_artist.as_deref(), artist.as_deref(), album.as_deref());
+                    set_keys.execute(rusqlite::params![id, key, album_key])?;
+                }
+            }
+            tx.pragma_update(None, "user_version", 6)?;
+            tx.commit()?;
+        }
         Ok(())
     }
 
     pub(crate) fn row_to_track(r: &Row<'_>) -> rusqlite::Result<Track> {
+        Self::row_to_track_at(r, 0)
+    }
+
+    /// Đọc [Track] từ các cột [TRACK_COLUMNS] bắt đầu ở cột `b`.
+    pub(crate) fn row_to_track_at(r: &Row<'_>, b: usize) -> rusqlite::Result<Track> {
         Ok(Track {
-            id: r.get(0)?,
-            media_id: r.get(1)?,
-            path: r.get(2)?,
-            title: r.get(3)?,
-            artist: r.get(4)?,
-            album: r.get(5)?,
-            album_artist: r.get(6)?,
-            genre: r.get(7)?,
-            track_number: r.get(8)?,
-            disc_number: r.get(9)?,
-            year: r.get(10)?,
-            duration_ms: r.get::<_, i64>(11)? as u64,
-            artwork: r.get(12)?,
-            album_key: r.get(13)?,
-            artist_key: r.get(14)?,
-            folder: r.get(15)?,
+            id: r.get(b)?,
+            media_id: r.get(b + 1)?,
+            path: r.get(b + 2)?,
+            title: r.get(b + 3)?,
+            artist: r.get(b + 4)?,
+            album: r.get(b + 5)?,
+            album_artist: r.get(b + 6)?,
+            genre: r.get(b + 7)?,
+            track_number: r.get(b + 8)?,
+            disc_number: r.get(b + 9)?,
+            year: r.get(b + 10)?,
+            duration_ms: r.get::<_, i64>(b + 11)? as u64,
+            artwork: r.get(b + 12)?,
+            album_key: r.get(b + 13)?,
+            artist_key: r.get(b + 14)?,
+            folder: r.get(b + 15)?,
         })
+    }
+
+    fn albums_where(&self, clause: &str, args: &[String], limit: Option<u32>) -> Result<Vec<AlbumSummary>, CoreError> {
+        let limit = limit.map(|l| format!(" LIMIT {l}")).unwrap_or_default();
+        let sql = format!(
+            "SELECT album_key, MAX(album), MAX(COALESCE(album_artist, artist)), MAX(year),
+                    COUNT(*), SUM(duration_ms), MAX(artwork)
+             FROM tracks {clause} GROUP BY album_key
+             ORDER BY (MAX(album) IS NULL), MIN(album_sort), MIN(artist_sort){limit}"
+        );
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(params_from_iter(args.iter()), |r| {
+            Ok(AlbumSummary {
+                key: r.get(0)?,
+                title: r.get(1)?,
+                artist: r.get(2)?,
+                year: r.get(3)?,
+                track_count: r.get(4)?,
+                duration_ms: r.get::<_, i64>(5)? as u64,
+                artwork: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    fn artists_where(&self, clause: &str, args: &[String], limit: Option<u32>) -> Result<Vec<ArtistSummary>, CoreError> {
+        let limit = limit.map(|l| format!(" LIMIT {l}")).unwrap_or_default();
+        let sql = format!(
+            "SELECT a.key, MAX(a.name), COUNT(DISTINCT t.album_key), COUNT(*), MAX(t.artwork)
+             FROM track_artists a JOIN tracks t ON t.id = a.track_id {clause}
+             GROUP BY a.key
+             ORDER BY (MAX(a.name) IS NULL), MIN(a.sort_name){limit}"
+        );
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(params_from_iter(args.iter()), |r| {
+            Ok(ArtistSummary {
+                key: r.get(0)?,
+                name: r.get(1)?,
+                album_count: r.get(2)?,
+                track_count: r.get(3)?,
+                artwork: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     fn query_tracks(&self, where_clause: &str, order: &str, arg: Option<&str>) -> Result<Vec<Track>, CoreError> {
@@ -221,6 +297,29 @@ impl MusicLibrary {
         };
         Ok(rows)
     }
+}
+
+/// Cột của bảng tracks có tiền tố `t.` (để JOIN).
+pub(crate) fn track_columns_t() -> String {
+    TRACK_COLUMNS.split(',').map(|c| format!("t.{}", c.trim())).collect::<Vec<_>>().join(", ")
+}
+
+/// Mẫu LIKE cho từng từ của truy vấn (đã fold).
+fn like_patterns(query: &str) -> Vec<String> {
+    fold(query).split_whitespace().map(|t| format!("%{}%", escape_like(t))).collect()
+}
+
+/// `col LIKE ?1 ESCAPE '\' AND col LIKE ?2 …`
+fn like_clauses(col: &str, n: usize) -> String {
+    (1..=n).map(|i| format!("{col} LIKE ?{i} ESCAPE '\\'")).collect::<Vec<_>>().join(" AND ")
+}
+
+/// Kết quả tìm kiếm gộp.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SearchResults {
+    pub tracks: Vec<Track>,
+    pub albums: Vec<AlbumSummary>,
+    pub artists: Vec<ArtistSummary>,
 }
 
 fn escape_like(s: &str) -> String {
@@ -264,8 +363,15 @@ impl MusicLibrary {
     }
 
     pub fn artist_tracks(&self, artist_key: String) -> Result<Vec<Track>, CoreError> {
-        let order = format!("album_sort, {ALBUM_ORDER}");
-        self.query_tracks("WHERE artist_key = ?1", &order, Some(&artist_key))
+        let sql = format!(
+            "SELECT {} FROM track_artists a JOIN tracks t ON t.id = a.track_id WHERE a.key = ?1
+             ORDER BY t.album_sort, COALESCE(t.disc_number, 1), COALESCE(t.track_number, 9999), t.title_sort",
+            track_columns_t()
+        );
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map([artist_key], Self::row_to_track)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     pub fn folder_tracks(&self, folder: String) -> Result<Vec<Track>, CoreError> {
@@ -273,44 +379,21 @@ impl MusicLibrary {
     }
 
     pub fn albums(&self) -> Result<Vec<AlbumSummary>, CoreError> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare_cached(
-            "SELECT album_key, MAX(album), MAX(COALESCE(album_artist, artist)), MAX(year),
-                    COUNT(*), SUM(duration_ms), MAX(artwork)
-             FROM tracks GROUP BY album_key
-             ORDER BY (MAX(album) IS NULL), MIN(album_sort), MIN(artist_sort)",
-        )?;
-        let rows = stmt.query_map([], |r| {
-            Ok(AlbumSummary {
-                key: r.get(0)?,
-                title: r.get(1)?,
-                artist: r.get(2)?,
-                year: r.get(3)?,
-                track_count: r.get(4)?,
-                duration_ms: r.get::<_, i64>(5)? as u64,
-                artwork: r.get(6)?,
-            })
-        })?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        self.albums_where("", &[], None)
     }
 
+    /// Nghệ sĩ đã tách: bài "A feat. B" có mặt ở cả A và B.
     pub fn artists(&self) -> Result<Vec<ArtistSummary>, CoreError> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare_cached(
-            "SELECT artist_key, MAX(artist), COUNT(DISTINCT album_key), COUNT(*), MAX(artwork)
-             FROM tracks GROUP BY artist_key
-             ORDER BY (MAX(artist) IS NULL), MIN(artist_sort)",
-        )?;
-        let rows = stmt.query_map([], |r| {
-            Ok(ArtistSummary {
-                key: r.get(0)?,
-                name: r.get(1)?,
-                album_count: r.get(2)?,
-                track_count: r.get(3)?,
-                artwork: r.get(4)?,
-            })
-        })?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        self.artists_where("", &[], None)
+    }
+
+    /// Tên hiển thị của nghệ sĩ theo khoá (None = nghệ sĩ không rõ hoặc không còn).
+    pub fn artist_name(&self, artist_key: String) -> Result<Option<String>, CoreError> {
+        Ok(self.conn().query_row(
+            "SELECT MAX(name) FROM track_artists WHERE key = ?1",
+            [artist_key],
+            |r| r.get(0),
+        )?)
     }
 
     pub fn folders(&self) -> Result<Vec<FolderSummary>, CoreError> {
@@ -332,26 +415,38 @@ impl MusicLibrary {
         Ok(folders)
     }
 
-    /// Tìm theo mọi từ trong `query` (không phân biệt dấu/hoa thường).
-    /// Dùng LIKE; sẽ chuyển sang FTS5 ở giai đoạn 3.
+    /// Tìm bài theo mọi từ trong `query` (không phân biệt dấu/hoa thường).
     pub fn search(&self, query: String, limit: u32) -> Result<Vec<Track>, CoreError> {
-        let patterns: Vec<String> = fold(&query)
-            .split_whitespace()
-            .map(|t| format!("%{}%", escape_like(t)))
-            .collect();
+        let patterns = like_patterns(&query);
         if patterns.is_empty() {
             return Ok(Vec::new());
         }
-        let clauses = (1..=patterns.len())
-            .map(|i| format!("search_key LIKE ?{i} ESCAPE '\\'"))
-            .collect::<Vec<_>>()
-            .join(" AND ");
         let sql = format!(
-            "SELECT {TRACK_COLUMNS} FROM tracks WHERE {clauses} ORDER BY title_sort LIMIT {limit}"
+            "SELECT {TRACK_COLUMNS} FROM tracks WHERE {} ORDER BY title_sort LIMIT {limit}",
+            like_clauses("search_key", patterns.len())
         );
         let conn = self.conn();
-        let mut stmt = conn.prepare(&sql)?;
+        let mut stmt = conn.prepare_cached(&sql)?;
         let rows = stmt.query_map(params_from_iter(patterns.iter()), Self::row_to_track)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Tìm cùng lúc bài, album (theo tên album + nghệ sĩ album) và nghệ sĩ.
+    pub fn search_all(&self, query: String, limit: u32) -> Result<SearchResults, CoreError> {
+        let patterns = like_patterns(&query);
+        if patterns.is_empty() {
+            return Ok(SearchResults { tracks: Vec::new(), albums: Vec::new(), artists: Vec::new() });
+        }
+        let albums = self.albums_where(
+            &format!("WHERE album IS NOT NULL AND {}", like_clauses("album_key", patterns.len())),
+            &patterns,
+            Some(limit),
+        )?;
+        let artists = self.artists_where(
+            &format!("WHERE {}", like_clauses("a.key", patterns.len())),
+            &patterns,
+            Some(limit),
+        )?;
+        Ok(SearchResults { tracks: self.search(query, limit)?, albums, artists })
     }
 }

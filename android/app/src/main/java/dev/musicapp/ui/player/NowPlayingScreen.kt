@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.BedtimeOff
@@ -55,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import dev.musicapp.player.PlayerController
+import kotlinx.coroutines.flow.StateFlow
 import dev.musicapp.player.SleepTimer
 import dev.musicapp.ui.components.Artwork
 import dev.musicapp.ui.components.EmptyState
@@ -67,12 +70,15 @@ import kotlinx.coroutines.delay
 @Composable
 fun NowPlayingScreen(
     controller: PlayerController,
+    favoriteIds: StateFlow<Set<Long>>,
+    onSetFavorite: (Long, Boolean) -> Unit,
     onClose: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenAlbum: (String) -> Unit,
     onOpenArtist: (String) -> Unit,
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
+    val favorites by favoriteIds.collectAsStateWithLifecycle()
     var showSleepDialog by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -82,6 +88,19 @@ fun NowPlayingScreen(
                 title = { Text("Đang phát", style = MaterialTheme.typography.titleMedium) },
                 navigationIcon = {
                     IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, "Thu nhỏ") }
+                },
+                actions = {
+                    val id = state.nowPlaying?.mediaId?.toLongOrNull()
+                    if (id != null) {
+                        val favorite = id in favorites
+                        IconButton(onClick = { onSetFavorite(id, !favorite) }) {
+                            if (favorite) {
+                                Icon(Icons.Default.Favorite, "Bỏ yêu thích", tint = MaterialTheme.colorScheme.primary)
+                            } else {
+                                Icon(Icons.Default.FavoriteBorder, "Yêu thích")
+                            }
+                        }
+                    }
                 },
             )
         },

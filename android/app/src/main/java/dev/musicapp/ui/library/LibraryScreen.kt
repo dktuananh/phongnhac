@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Album
@@ -43,7 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
@@ -73,7 +74,7 @@ import dev.musicapp.ui.components.UNKNOWN_ALBUM
 import dev.musicapp.ui.components.UNKNOWN_ARTIST
 import kotlinx.coroutines.launch
 
-private val TABS = listOf("Bài hát", "Album", "Nghệ sĩ", "Thư mục")
+private val TABS = listOf("Bài hát", "Playlist", "Album", "Nghệ sĩ", "Thư mục")
 
 private val SORT_LABELS = listOf(
     TrackSort.TITLE to "Tên bài",
@@ -90,6 +91,9 @@ fun LibraryScreen(
     onOpenArtist: (String) -> Unit,
     onOpenFolder: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenPlaylist: (Long) -> Unit,
+    onOpenSmartList: (SmartList) -> Unit,
 ) {
     val vm: LibraryViewModel = viewModel { LibraryViewModel(container.library) }
     val pager = rememberPagerState { TABS.size }
@@ -103,13 +107,14 @@ fun LibraryScreen(
                 TopAppBar(
                     title = { Text("Thư viện") },
                     actions = {
+                        IconButton(onClick = onOpenSearch) { Icon(Icons.Default.Search, "Tìm kiếm") }
                         if (pager.currentPage == 0) SortMenu(vm)
                         IconButton(onClick = vm::rescan) { Icon(Icons.Default.Refresh, "Quét lại") }
                         IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, "Cài đặt") }
                     },
                 )
                 ScanBanner(scan)
-                PrimaryTabRow(selectedTabIndex = pager.currentPage) {
+                PrimaryScrollableTabRow(selectedTabIndex = pager.currentPage, edgePadding = 8.dp) {
                     TABS.forEachIndexed { i, title ->
                         Tab(
                             selected = pager.currentPage == i,
@@ -128,8 +133,9 @@ fun LibraryScreen(
         ) { page ->
             when (page) {
                 0 -> SongsPage(vm, container)
-                1 -> AlbumsPage(vm, onOpenAlbum)
-                2 -> ArtistsPage(vm, onOpenArtist)
+                1 -> PlaylistsPage(vm, container, onOpenPlaylist, onOpenSmartList)
+                2 -> AlbumsPage(vm, onOpenAlbum)
+                3 -> ArtistsPage(vm, onOpenArtist)
                 else -> FoldersPage(vm, onOpenFolder) { container.settings.excludeFolder(it) }
             }
         }

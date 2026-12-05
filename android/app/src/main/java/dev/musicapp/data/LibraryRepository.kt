@@ -10,9 +10,13 @@ import android.util.Log
 import dev.musicapp.core.AlbumSummary
 import dev.musicapp.core.ArtistSummary
 import dev.musicapp.core.FolderSummary
+import dev.musicapp.core.M3uImport
 import dev.musicapp.core.MusicLibrary
+import dev.musicapp.core.PlaylistItem
+import dev.musicapp.core.PlaylistSummary
 import dev.musicapp.core.QueueState
 import dev.musicapp.core.ScanListener
+import dev.musicapp.core.SearchResults
 import dev.musicapp.core.SyncReport
 import dev.musicapp.core.Track
 import dev.musicapp.core.TrackSort
@@ -45,6 +49,7 @@ sealed interface ScanState {
 /**
  * Cửa ngõ duy nhất tới thư viện nhạc (lõi Rust). Mọi lời gọi Rust chạy trên Dispatchers.IO.
  * UI quan sát [version]: mỗi lần sync xong, version tăng → các màn hình truy vấn lại.
+ * Playlist/yêu thích/lịch sử đổi → [collectionsVersion] tăng (không đổi danh sách bài).
  */
 class LibraryRepository(
     private val context: Context,
@@ -61,6 +66,13 @@ class LibraryRepository(
 
     private val _version = MutableStateFlow(0)
     val version: StateFlow<Int> = _version.asStateFlow()
+
+    private val _collectionsVersion = MutableStateFlow(0)
+    val collectionsVersion: StateFlow<Int> = _collectionsVersion.asStateFlow()
+
+    /** Id các bài yêu thích, cập nhật sau mỗi lần đổi hoặc sync. */
+    private val _favoriteIds = MutableStateFlow<Set<Long>>(emptySet())
+    val favoriteIds: StateFlow<Set<Long>> = _favoriteIds.asStateFlow()
 
     private val syncLock = Mutex()
     @Volatile private var rerunRequested = false
@@ -122,12 +134,23 @@ class LibraryRepository(
                 }
                 // Chỉ báo UI truy vấn lại khi thư viện thật sự đổi (kể cả khi chỉ media_id đổi:
                 // URI phát nhạc phải mới). Thư viện lớn, mỗi lần tải lại tốn ~100 ms.
-                if (changed) _version.update { it + 1 }
+                if (changed) {
+                    _version.update { it + 1 }
+                    refreshFavorites()
+                }
             } while (rerunRequested)
         } finally {
             syncLock.unlock()
         }
     }
+
+    private suspend fun refreshFavorites() {
+        runCatching { _favoriteIds.value = query { favoriteIds() }.toSet() }
+    }
+
+    /** Thao tác ghi playlist/yêu thích/lịch sử: chạy rồi báo UI. */
+    private suspend fun <T> mutate(block: MusicLibrary.() -> T): T =
+        query(block).also { _collectionsVersion.update { v -> v + 1 } }
 
     private val progressListener = object : ScanListener {
         override fun onProgress(done: UInt, total: UInt) {
@@ -157,6 +180,7 @@ class LibraryRepository(
     suspend fun folders(): List<FolderSummary> = query { folders() }
     suspend fun albumTracks(key: String): List<Track> = query { albumTracks(key) }
     suspend fun artistTracks(key: String): List<Track> = query { artistTracks(key) }
+    suspend fun artistName(key: String): String? = query { artistName(key) }
     suspend fun folderTracks(path: String): List<Track> = query { folderTracks(path) }
     suspend fun tracksByIds(ids: List<Long>): List<Track> = query { tracksByIds(ids) }
 
@@ -165,4 +189,32 @@ class LibraryRepository(
     suspend fun saveQueuePosition(index: Int, positionMs: Long) =
         query { saveQueuePosition(index.coerceAtLeast(0).toUInt(), positionMs.coerceAtLeast(0).toULong()) }
     suspend fun loadQueue(): QueueState? = query { loadQueue() }
+
+    // Tìm kiếm.
+    suspend fun searchAll(text: String, limit: Int = 50): SearchResults = query { searchAll(text, limit.toUInt()) }
+
+    // Playlist.
+    suspend fun playlists(): List<PlaylistSummary> = query { playlists() }
+    suspend fun playlistItems(id: Long): List<PlaylistItem> = query { playlistItems(id) }
+    suspend fun createPlaylist(name: String): Long = mutate { createPlaylist(name) }
+    suspend fun renamePlaylist(id: Long, name: String) = mutate { renamePlaylist(id, name) }
+    suspend fun deletePlaylist(id: Long) = mutate { deletePlaylist(id) }
+    suspend fun addToPlaylist(id: Long, trackIds: List<Long>): Int = mutate { addToPlaylist(id, trackIds).toInt() }
+    suspend fun removeFromPlaylist(id: Long, position: UInt) = mutate { removeFromPlaylist(id, position) }
+    suspend fun moveInPlaylist(id: Long, from: UInt, to: UInt) = mutate { moveInPlaylist(id, from, to) }
+    suspend fun exportM3u(id: Long): String = query { exportM3u(id) }
+    suspend fun importM3u(name: String, content: String, baseDir: String): M3uImport =
+        mutate { importM3u(name, content, baseDir) }
+
+    // Yêu thích & lịch sử.
+    suspend fun setFavorite(trackId: Long, favorite: Boolean) {
+        mutate { setFavorite(trackId, favorite) }
+        _favoriteIds.update { if (favorite) it + trackId else it - trackId }
+    }
+    suspend fun loadFavorites() = refreshFavorites()
+    suspend fun favoriteTracks(): List<Track> = query { favoriteTracks() }
+    suspend fun recentTracks(limit: Int = 100): List<Track> = query { recentTracks(limit.toUInt()) }
+    suspend fun mostPlayed(limit: Int = 100): List<Track> = query { mostPlayed(limit.toUInt()) }
+    suspend fun recordPlay(trackId: Long) = mutate { recordPlay(trackId) }
+    suspend fun clearHistory() = mutate { clearHistory() }
 }

@@ -7,6 +7,7 @@ uniffi::setup_scaffolding!();
 
 mod artwork;
 mod clean;
+mod collections;
 mod db;
 mod error;
 mod queue;
@@ -17,7 +18,8 @@ mod text;
 #[cfg(test)]
 mod tests;
 
-pub use db::{AlbumSummary, ArtistSummary, FolderSummary, MusicLibrary, Track, TrackSort};
+pub use collections::{M3uImport, PlaylistItem, PlaylistSummary};
+pub use db::{AlbumSummary, ArtistSummary, FolderSummary, MusicLibrary, SearchResults, Track, TrackSort};
 pub use error::CoreError;
 pub use queue::QueueState;
 pub use sync::{MediaStoreEntry, ScanListener, SyncReport};

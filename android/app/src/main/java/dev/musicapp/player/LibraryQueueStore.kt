@@ -2,12 +2,17 @@ package dev.musicapp.player
 
 import dev.musicapp.core.QueueState
 import dev.musicapp.data.LibraryRepository
+import dev.musicapp.playback.PlayHistory
 import dev.musicapp.playback.QueueSnapshot
 import dev.musicapp.playback.QueueStore
 import dev.musicapp.playback.RestoredQueue
 
-/** Lưu hàng đợi vào SQLite của lõi Rust. `mediaId` của MediaItem là id bài trong thư viện. */
-class LibraryQueueStore(private val library: LibraryRepository) : QueueStore {
+/** Lưu hàng đợi và lượt nghe vào SQLite của lõi Rust. `mediaId` của MediaItem là id bài trong thư viện. */
+class LibraryQueueStore(private val library: LibraryRepository) : QueueStore, PlayHistory {
+
+    override suspend fun recordPlay(mediaId: String) {
+        mediaId.toLongOrNull()?.let { library.recordPlay(it) }
+    }
 
     override suspend fun save(snapshot: QueueSnapshot) {
         val ids = snapshot.mediaIds.mapNotNull { it.toLongOrNull() }
