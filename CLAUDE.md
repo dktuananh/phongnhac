@@ -142,7 +142,7 @@ $env:ANDROID_SERIAL = 'emulator-5554'
 - Giai đoạn 5 (xong): ReplayGain theo bài/album, EQ 10 preset + tuỳ chỉnh, tốc độ phát,
   lời bài (.lrc/nhúng). Đã kiểm trên emulator (EQ gắn vào session, volume −6/−12 dB đúng, tốc độ 1,5)
   và nghe thử trên máy thật (gapless, EQ, ReplayGain ổn).
-- Giai đoạn 6 (đang làm, nhánh `phase-6-polish`): mini player có thanh tiến trình + nhấn giữ kéo để tua, icon app
+- Giai đoạn 6 (xong): mini player có thanh tiến trình + nhấn giữ kéo để tua, icon app
   thích ứng (lớp monochrome cho icon theo chủ đề), phím tắt, widget, Android Auto. Auto mới kiểm bằng `AutoBrowseTest`
   (MediaBrowser hệ thống trên emulator), chưa thử trên xe/DHU. File `--tiny` (1 kHz) không phát được trên emulator API 37.
 - Còn nợ: chưa đo độ mượt cuộn trên máy thật với thư viện lớn
