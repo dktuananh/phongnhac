@@ -13,6 +13,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.ListItem
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.Refresh
@@ -51,7 +54,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
+fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onOpenSound: () -> Unit) {
     val library = container.library
     val settings by library.settings.scan.collectAsStateWithLifecycle()
     val scan by library.scanState.collectAsStateWithLifecycle()
@@ -95,6 +98,16 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
                         Text("  Quét lại thư viện")
                     }
                 }
+            }
+
+            item { SectionTitle("Phát nhạc") }
+            item {
+                ListItem(
+                    headlineContent = { Text("Âm thanh") },
+                    supportingContent = { Text("Equalizer, cân bằng âm lượng, tốc độ phát") },
+                    leadingContent = { Icon(Icons.Default.GraphicEq, contentDescription = null) },
+                    modifier = Modifier.clickable(onClick = onOpenSound),
+                )
             }
 
             item { SectionTitle("Bỏ qua file ngắn hơn") }

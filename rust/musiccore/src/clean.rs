@@ -46,21 +46,54 @@ pub(crate) fn meaningful(value: Option<&str>) -> Option<String> {
 }
 
 /// "A, A, B, A; B" → "A, B". Giữ thứ tự xuất hiện đầu tiên, so sánh không phân biệt hoa/dấu.
+/// Bỏ đuôi kênh YouTube khỏi từng tên: "TUNG DUONG OFFICIAL" → "TUNG DUONG", "X - Topic" → "X".
 pub(crate) fn dedupe_artists(value: &str) -> String {
     let mut seen = Vec::<String>::new();
-    let mut out = Vec::<&str>::new();
+    let mut raw = Vec::<&str>::new();
     for part in value.split([',', ';', '/', '\0']).map(str::trim).filter(|p| !p.is_empty()) {
         let key = fold(part);
         // Bỏ trùng, và bỏ mảnh bị cắt cụt (tag dài bị cắt: "TUNG DUONG OF" khi đã có "TUNG DUONG OFFICIAL").
         if !seen.iter().any(|s| s.starts_with(&key)) {
             seen.push(key);
-            out.push(part);
+            raw.push(part);
         }
     }
-    if out.is_empty() {
-        value.trim().to_string()
-    } else {
-        out.join(", ")
+    if raw.is_empty() {
+        return strip_channel_suffix(value.trim()).to_string();
+    }
+    // Bỏ đuôi rồi bỏ trùng lần nữa ("A Official, A" → "A").
+    let mut keys = Vec::<String>::new();
+    let mut out = Vec::<&str>::new();
+    for part in raw {
+        let name = strip_channel_suffix(part);
+        let key = fold(name);
+        if !keys.contains(&key) {
+            keys.push(key);
+            out.push(name);
+        }
+    }
+    out.join(", ")
+}
+
+/// Đuôi tên kênh tải nhạc hay dính vào tên nghệ sĩ (so sánh không phân biệt hoa thường).
+const CHANNEL_SUFFIXES: &[&str] = &[" official channel", " official", " channel", " - topic", " vevo"];
+
+/// Bỏ đuôi kênh; nếu bỏ xong không còn gì thì giữ nguyên.
+pub(crate) fn strip_channel_suffix(name: &str) -> &str {
+    let mut s = name.trim();
+    loop {
+        let before = s.len();
+        for suf in CHANNEL_SUFFIXES {
+            if s.len() > suf.len() && s.is_char_boundary(s.len() - suf.len()) {
+                let (head, tail) = s.split_at(s.len() - suf.len());
+                if tail.eq_ignore_ascii_case(suf) && !head.trim().is_empty() {
+                    s = head.trim_end();
+                }
+            }
+        }
+        if s.len() == before {
+            return s;
+        }
     }
 }
 
@@ -243,13 +276,26 @@ mod tests {
     fn dedupes_repeated_artists() {
         assert_eq!(
             dedupe_artists("TUNG DUONG OFFICIAL, TUNG DUONG OFFICIAL, ROSÉ, ROSÉ, Tung Duong Official"),
-            "TUNG DUONG OFFICIAL, ROSÉ"
+            "TUNG DUONG, ROSÉ"
         );
-        assert_eq!(dedupe_artists("TUNG DUONG OFFICIAL, ROSÉ, TUNG DUONG OF"), "TUNG DUONG OFFICIAL, ROSÉ");
+        assert_eq!(dedupe_artists("TUNG DUONG OFFICIAL, ROSÉ, TUNG DUONG OF"), "TUNG DUONG, ROSÉ");
         // Tên ngắn đứng trước vẫn giữ: chỉ bỏ mảnh đứng sau là phần đầu của tên đã có.
         assert_eq!(dedupe_artists("Mỹ, Mỹ Tâm"), "Mỹ, Mỹ Tâm");
         assert_eq!(dedupe_artists("Đen Vâu"), "Đen Vâu");
         assert_eq!(dedupe_artists("Masew; Khoi Vu"), "Masew, Khoi Vu");
+    }
+
+    #[test]
+    fn strips_channel_suffixes() {
+        assert_eq!(dedupe_artists("TUNG DUONG OFFICIAL"), "TUNG DUONG");
+        assert_eq!(dedupe_artists("Hà Anh Tuấn Official Channel"), "Hà Anh Tuấn");
+        assert_eq!(dedupe_artists("Đen - Topic"), "Đen");
+        assert_eq!(dedupe_artists("Mỹ Tâm Official, Mỹ Tâm"), "Mỹ Tâm");
+        assert_eq!(dedupe_artists("TUNG DUONG OFFICIAL, TUNG DUONG OF"), "TUNG DUONG");
+        // Không bỏ khi tên chỉ có đúng chữ đó, hoặc chữ nằm giữa tên.
+        assert_eq!(dedupe_artists("Official"), "Official");
+        assert_eq!(dedupe_artists("Channel Orange Band"), "Channel Orange Band");
+        assert_eq!(dedupe_artists("Vevo"), "Vevo");
     }
 
     #[test]

@@ -10,7 +10,9 @@ import android.util.Log
 import dev.musicapp.core.AlbumSummary
 import dev.musicapp.core.ArtistSummary
 import dev.musicapp.core.FolderSummary
+import dev.musicapp.core.Lyrics
 import dev.musicapp.core.M3uImport
+import dev.musicapp.core.readLyrics
 import dev.musicapp.core.MusicLibrary
 import dev.musicapp.core.PlaylistItem
 import dev.musicapp.core.PlaylistSummary
@@ -189,6 +191,9 @@ class LibraryRepository(
     suspend fun saveQueuePosition(index: Int, positionMs: Long) =
         query { saveQueuePosition(index.coerceAtLeast(0).toUInt(), positionMs.coerceAtLeast(0).toULong()) }
     suspend fun loadQueue(): QueueState? = query { loadQueue() }
+
+    /** Lời bài của file (đọc file .lrc/tag, không qua DB). */
+    suspend fun lyrics(path: String): Lyrics? = withContext(Dispatchers.IO) { readLyrics(path) }
 
     // Tìm kiếm.
     suspend fun searchAll(text: String, limit: Int = 50): SearchResults = query { searchAll(text, limit.toUInt()) }

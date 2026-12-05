@@ -6,6 +6,7 @@ import dev.musicapp.data.LibraryRepository
 import dev.musicapp.data.LibrarySettings
 import dev.musicapp.playback.PlayHistory
 import dev.musicapp.playback.PlaybackHost
+import dev.musicapp.playback.PlaybackSettings
 import dev.musicapp.playback.QueueStore
 import dev.musicapp.player.LibraryQueueStore
 import dev.musicapp.player.PlayerController
@@ -33,6 +34,7 @@ class AppContainer(app: Application) {
     val library = LibraryRepository(app, appScope, settings)
     val queueStore = LibraryQueueStore(library)
     val player = PlayerController(app, appScope)
+    val sound = PlaybackSettings.get(app)
 }
 
 val Context.appContainer: AppContainer

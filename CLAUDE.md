@@ -23,13 +23,18 @@ Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI 
     `library/` (5 tab: Bài hát, Playlist — kèm Yêu thích/Nghe gần đây/Nghe nhiều, Album, Nghệ sĩ, Thư mục; cột A–Z
     `components/FastScroller` khi ≥ 40 mục), `detail/` (`DetailSource`: album/nghệ sĩ/thư mục/playlist/3 danh sách tự động;
     playlist kéo thả, đổi tên, xuất .m3u8, xoá), `search/` (bài + album + nghệ sĩ), `components/PlaylistDialogs`,
-    `player/` (Đang phát + nút tim, Hàng đợi kéo thả — `sh.calvin.reorderable`), `settings/` (Cài đặt, xoá lịch sử).
+    `player/` (Đang phát + nút tim/lời/âm thanh/tốc độ, Hàng đợi kéo thả — `sh.calvin.reorderable`, `LyricsScreen`:
+    lời đồng bộ tự cuộn + chạm để tua), `settings/` (Cài đặt, xoá lịch sử, `SoundScreen`: tốc độ, ReplayGain, EQ).
 - `android/playback` — `MusicService` (Media3 `MediaSessionService` + ExoPlayer), `PlayerConnection`, `PlaybackHost`
   (interface `QueueStore`, `PlayHistory`, lệnh tuỳ chỉnh `PlaybackCommands`). Service lưu hàng đợi (debounce 400 ms + mỗi 15 s
   khi phát), khôi phục khi tạo lại và qua `onPlaybackResumption`, hẹn giờ tắt (phút + fade 5 s, hoặc hết bài), bỏ qua bài lỗi,
   ghi một lượt nghe khi bài đã phát thật 30 s (hoặc nửa bài nếu ngắn hơn 1 phút).
   Controller của notification KHÔNG có `COMMAND_GET_TIMELINE` → hàng đợi không được đẩy lên MediaSession của hệ thống
   (hàng đợi 10.000 bài làm tiến trình Bluetooth hết bộ nhớ, crash liên tục). Đừng bỏ chỗ này.
+  `PlaybackSettings` (singleton, SharedPreferences "playback" + StateFlow, UI ghi / service đọc): tốc độ
+  (`PlaybackParameters`, giữ cao độ), ReplayGain qua `player.volume` (≤ 1 nên gain dương bị chặn; giới hạn bởi peak;
+  bài không tag −6 dB; nhân với `fadeFactor` của hẹn giờ), EQ `audiofx.Equalizer` trên `audioSessionId` — mô hình 5 dải
+  riêng (60…14k Hz) nội suy theo log tần số sang dải của thiết bị. Tag ReplayGain đi qua extras của `MediaItem`.
   Module này không phụ thuộc Rust.
   **Mọi thứ về phát nhạc nằm ở đây, bằng Kotlin/Media3. Không đưa phát nhạc vào Rust.**
 - `android/core-rust` — module Android chứa `.so` và binding Kotlin sinh tự động (package `dev.musicapp.core`).
@@ -39,7 +44,7 @@ Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI 
   - `artwork.rs`: ảnh nhúng lưu một lần theo hash nội dung (`filesDir/artwork`), fallback cover.jpg/folder.jpg.
     Sau sync có xoá/cập nhật thì `prune` xoá ảnh không còn bài nào dùng.
   - `clean.rs`: làm sạch metadata nhạc tải về — bỏ tag quảng cáo (NhacCuaTui.com, tên miền…), bỏ nghệ sĩ
-    lặp/cắt cụt, tên bài + số thứ tự từ tên file khi không có tag ("03 - Tên (320 Kbps)").
+    lặp/cắt cụt, đuôi kênh ("X OFFICIAL", " - Topic", "VEVO"), tên bài + số thứ tự từ tên file khi không có tag ("03 - Tên (320 Kbps)").
     `split_artists`: tách "feat."/"ft."/" x "/" & "/"vs."/","/";" (không tách "/" — "AC/DC").
   - `db.rs`: SQLite (WAL). Album/thư mục **không có bảng riêng** — GROUP BY trên `tracks` theo `album_key`/`folder`.
     Nghệ sĩ: bảng `track_artists` (mỗi bài một dòng cho từng nghệ sĩ đã tách; khoá "" = không rõ), sync ghi lại mỗi lần
@@ -52,6 +57,9 @@ Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI 
     v6 điền `track_artists` + tính lại khoá từ dữ liệu sẵn có (không cần quét lại).
   - Migration v5 không đổi schema: đặt `modified_s = -1` để sync sau đọc lại tag mà giữ id bài.
     Dùng cách này khi đổi logic đọc/làm sạch tag (đừng `DELETE FROM tracks`: mất id → mất hàng đợi đã lưu).
+  - Migration v7: cột `rg_track_gain/peak`, `rg_album_gain/peak` + đọc lại tag (cách v5). 10.000 bài trên emulator: ~20 s, một lần.
+  - `lyrics.rs`: `read_lyrics(path)` — `.lrc` cùng tên (không phân biệt hoa đuôi) rồi lời nhúng; UTF-8/UTF-16 BOM;
+    nhiều mốc thời gian/dòng, `[offset:]`, `mm:ss:cc`. Đọc khi mở màn Lời, không lưu DB.
   - `text.rs`: `fold` (bỏ dấu, `đ`→`d`) và `sort_key` (fold + đệm số).
   - Xuất API qua UniFFI proc-macro (`#[uniffi::export]`, `uniffi::Record`, `uniffi::Object`).
 - `rust/uniffi-bindgen` — binary sinh binding.
@@ -68,6 +76,8 @@ cd rust; cargo test -p musiccore; cargo clippy -p musiccore -- -D warnings
 cargo run -p musiccore --example make_fixtures -- <thư-mục-ra> 30
 # --tiny: file ~35 KB (1 kHz 8-bit), mỗi 12 bài một album — để thử 10.000+ bài (10k ≈ 350 MB)
 cargo run -p musiccore --release --example make_fixtures -- <thư-mục-ra> 10000 --tiny
+# Album "Thử âm thanh": 3 bài liền mạch (thử gapless bằng tai), bài có ReplayGain −12 dB, .lrc và lời nhúng
+cargo run -p musiccore --example make_sound_fixtures -- <thư-mục-ra>
 adb push <thư-mục-ra>\. /sdcard/Music/Phase0Test/
 adb shell content call --uri content://media/ --method scan_volume --arg external_primary
 
@@ -111,8 +121,11 @@ $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
   Số đo: máy thật mở lạnh 130–200 ms, sync ~5 ms/file mới. Emulator 10.000 bài: sync lần đầu 12,6 s,
   mở lại (không đổi) ~70 ms MediaStore + 14–50 ms Rust, tải toàn bộ bài 90–230 ms (gồm UniFFI).
   PC 20.000 bài: `tracks()` 65–110 ms, tìm kiếm 8–13 ms → chưa cần phân trang.
-- Giai đoạn 4 (đang làm, nhánh `phase-4-organize`): tìm kiếm (bài/album/nghệ sĩ, 29 ms trên emulator 10.000 bài),
+- Giai đoạn 4 (xong): tìm kiếm (bài/album/nghệ sĩ, 29 ms trên emulator 10.000 bài),
   playlist (kéo thả, nhập/xuất .m3u), Yêu thích/Nghe gần đây/Nghe nhiều, tách nhiều nghệ sĩ.
+- Giai đoạn 5 (xong): ReplayGain theo bài/album, EQ 10 preset + tuỳ chỉnh, tốc độ phát,
+  lời bài (.lrc/nhúng). Đã kiểm trên emulator (EQ gắn vào session, volume −6/−12 dB đúng, tốc độ 1,5)
+  và nghe thử trên máy thật (gapless, EQ, ReplayGain ổn). Tiếp theo (Giai đoạn 6): Android Auto, widget, phím tắt "Phát ngẫu nhiên", Material You.
 - Còn nợ: chưa đo độ mượt cuộn trên máy thật với thư viện lớn
   (emulator không đo jank đáng tin).
   Khi đang xáo trộn: "Phát tiếp theo" không chắc phát ngay sau (thứ tự xáo trộn của ExoPlayer), kéo thả bị tắt,

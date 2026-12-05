@@ -16,7 +16,7 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = 1
-        versionName = "0.4.0-dev"
+        versionName = "0.5.0-dev"
         ndk {
             // arm64 cho máy thật, x86_64 cho emulator.
             abiFilters += listOf("arm64-v8a", "x86_64")
