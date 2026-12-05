@@ -78,6 +78,10 @@ impl MusicLibrary {
         let start = Instant::now();
         let mut report = SyncReport::default();
 
+        // 0. Ảnh bìa đã mất (khôi phục từ bản sao lưu — thư mục artwork không được sao lưu — hoặc
+        //    bị xoá): đánh dấu đọc lại tag các bài đó để trích ảnh lại.
+        self.invalidate_missing_artwork()?;
+
         // 1. Trạng thái hiện có trong DB.
         let existing: HashMap<String, (u64, i64, i64)> = {
             let conn = self.conn();
@@ -182,6 +186,23 @@ impl MusicLibrary {
 }
 
 impl MusicLibrary {
+    /// Bài có ảnh bìa trỏ tới file không còn → `modified_s = -1` để lần sync này đọc lại tag.
+    /// Một lần kiểm tra file cho mỗi ảnh khác nhau (thường bằng số album), không phải mỗi bài.
+    fn invalidate_missing_artwork(&self) -> Result<u32, CoreError> {
+        let conn = self.conn();
+        let missing: Vec<String> = {
+            let mut stmt = conn.prepare("SELECT DISTINCT artwork FROM tracks WHERE artwork IS NOT NULL")?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            rows.filter_map(Result::ok).filter(|p| !Path::new(p).exists()).collect()
+        };
+        let mut stmt = conn.prepare("UPDATE tracks SET modified_s = -1 WHERE artwork = ?1")?;
+        let mut count = 0;
+        for path in &missing {
+            count += stmt.execute([path])? as u32;
+        }
+        Ok(count)
+    }
+
     fn prune_artwork(&self, art_dir: &Path) -> Result<u32, CoreError> {
         let referenced: HashSet<String> = {
             let conn = self.conn();

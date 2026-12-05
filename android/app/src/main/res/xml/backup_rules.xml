@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 trở xuống. Sao lưu DB (playlist, yêu thích, lịch sử) + cài đặt; KHÔNG sao lưu ảnh bìa
+     (có thể rất lớn, vượt hạn 25 MB làm hỏng cả bản sao lưu) — sync tự trích lại sau khi khôi phục. -->
+<full-backup-content>
+    <exclude domain="file" path="artwork/" />
+</full-backup-content>

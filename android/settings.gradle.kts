@@ -21,4 +21,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "MusicApp"
-include(":app", ":playback", ":core-rust")
+include(":app", ":playback", ":core-rust", ":baselineprofile")

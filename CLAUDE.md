@@ -76,6 +76,12 @@ Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI 
   - `text.rs`: `fold` (bỏ dấu, `đ`→`d`) và `sort_key` (fold + đệm số).
   - Xuất API qua UniFFI proc-macro (`#[uniffi::export]`, `uniffi::Record`, `uniffi::Object`).
 - `rust/uniffi-bindgen` — binary sinh binding.
+- `android/baselineprofile` — sinh Baseline Profile (`BaselineProfileGenerator`: mở app, cuộn danh sách bài, đổi tab,
+  mở Đang phát) vào `app/src/release/generated/baselineProfiles/` (có commit) + `StartupBenchmark` đo khởi động lạnh.
+  UiAutomator tìm phần tử Compose qua `testTag` (bật `testTagsAsResourceId` ở `MainActivity`). TTFD báo bằng
+  `ReportDrawnWhen` khi danh sách bài đã tải.
+- Sao lưu Android: sao lưu DB + cài đặt, loại `files/artwork/` (`res/xml/backup_rules.xml`, `data_extraction_rules.xml`).
+  Sau khi khôi phục, sync thấy ảnh bìa mất → đọc lại tag các bài đó (`invalidate_missing_artwork` trong `sync.rs`).
 
 Ranh giới Rust ↔ Kotlin giữ hẹp: Rust nhận đường dẫn/record, trả record. Không giữ đối tượng Android trong Rust.
 
@@ -104,6 +110,11 @@ powershell -File scripts/build-rust.ps1
 $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
 .\gradlew :app:installDebug
 .\gradlew :app:installRelease   # để đo hiệu năng
+# Sinh lại Baseline Profile sau khi đổi màn hình chính/khởi động (~10 phút, emulator có thư viện nhạc).
+# Plugin cài bản release đè rồi GỠ app sau khi chạy → mất dữ liệu; đừng chạy trên máy thật đang dùng.
+.\gradlew :app:generateBaselineProfile
+# Đo khởi động (thư viện benchmark từ chối emulator; số trên emulator không đáng tin)
+.\gradlew :baselineprofile:connectedBenchmarkReleaseAndroidTest
 # Test duyệt thư viện kiểu Android Auto (emulator có thư viện). Thiếu cờ này AGP gỡ app sau test → mất dữ liệu + quyền.
 $env:ANDROID_SERIAL = 'emulator-5554'
 .\gradlew :app:connectedDebugAndroidTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true
@@ -118,6 +129,11 @@ $env:ANDROID_SERIAL = 'emulator-5554'
 - Đổi schema SQLite: thêm migration mới theo `PRAGMA user_version` trong `db.rs`, không sửa `SCHEMA_V1`.
 - Tìm kiếm luôn đi qua `fold()` (bỏ dấu, `đ`→`d`, chữ thường).
 - Phiên bản thư viện khai báo tập trung trong `android/gradle/libs.versions.toml`.
+- Ký bản release: `android/keystore.properties` (không commit; mẫu `keystore.properties.example`). Thiếu file →
+  ký bằng key debug kèm cảnh báo — bản đó KHÔNG đưa lên Play Store.
+- Quyền: app không có `INTERNET`; `ACCESS_NETWORK_STATE` của ExoPlayer bị gỡ bằng `tools:node="remove"`.
+  Thêm quyền mới → cập nhật `docs/privacy-policy.md` và mục An toàn dữ liệu trong `docs/play-store-listing.md`.
+- CI: `.github/workflows/ci.yml` (Windows runner, dùng nguyên `build-rust.ps1`): test + clippy Rust, build app, unit test.
 - minSdk 26, compileSdk 37.2 (`release(37) { minorApiLevel = 2 }`), targetSdk 37, bytecode JVM 17.
 - AGP 9 có Kotlin tích hợp: KHÔNG thêm plugin `org.jetbrains.kotlin.android`. Nguồn Kotlin thêm qua `kotlin.directories`.
 - Không đặt tên type Rust trùng tên class JNA (vd `Library`, `Pointer`, `Structure`) — binding sẽ lỗi.
@@ -145,6 +161,10 @@ $env:ANDROID_SERIAL = 'emulator-5554'
 - Giai đoạn 6 (xong): mini player có thanh tiến trình + nhấn giữ kéo để tua, icon app
   thích ứng (lớp monochrome cho icon theo chủ đề), phím tắt, widget, Android Auto. Auto mới kiểm bằng `AutoBrowseTest`
   (MediaBrowser hệ thống trên emulator), chưa thử trên xe/DHU. File `--tiny` (1 kHz) không phát được trên emulator API 37.
+- Giai đoạn 7 (đang làm, nhánh `phase-7-release`): ký release qua keystore.properties, gỡ `ACCESS_NETWORK_STATE`,
+  Baseline Profile, CI (chưa chạy — repo chưa có remote), sao lưu bỏ ảnh bìa + tự trích lại, bản nháp
+  `docs/privacy-policy.md` + `docs/play-store-listing.md`. Đo khởi động trên emulator không thấy khác biệt
+  (TTID ~410 ms, TTFD ~930 ms cả hai) — cần đo trên máy thật. Chưa chốt: tên app, applicationId, keystore, nơi đăng chính sách.
 - Còn nợ: chưa đo độ mượt cuộn trên máy thật với thư viện lớn
   (emulator không đo jank đáng tin).
   Khi đang xáo trộn: "Phát tiếp theo" không chắc phát ngay sau (thứ tự xáo trộn của ExoPlayer), kéo thả bị tắt,

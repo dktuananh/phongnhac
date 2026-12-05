@@ -13,6 +13,7 @@ captures/
 .cxx/
 *.keystore
 *.jks
+/android/keystore.properties
 
 # Sinh tự động bởi scripts/build-rust.ps1
 /android/core-rust/src/main/jniLibs/

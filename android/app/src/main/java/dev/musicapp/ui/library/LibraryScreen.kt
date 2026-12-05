@@ -56,7 +56,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -192,6 +194,8 @@ private fun SongsPage(vm: LibraryViewModel, container: AppContainer) {
     val tracks by vm.tracks.collectAsStateWithLifecycle()
     val player by container.player.state.collectAsStateWithLifecycle()
     val sort by vm.sort.collectAsStateWithLifecycle()
+    // Báo "đã vẽ xong" khi danh sách bài đã tải (đo TTFD trong StartupBenchmark).
+    ReportDrawnWhen { tracks != null }
     val list = tracks ?: return LoadingBox()
     if (list.isEmpty()) return NoMusic()
     val listState = rememberLazyListState()
@@ -206,7 +210,7 @@ private fun SongsPage(vm: LibraryViewModel, container: AppContainer) {
     val index = sections?.takeIf { sort != TrackSort.RECENTLY_ADDED && list.size >= FAST_SCROLL_MIN && it.isUseful }
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
-        Modifier.fillMaxSize().padding(end = if (index != null) FAST_SCROLL_WIDTH else 0.dp),
+        Modifier.fillMaxSize().padding(end = if (index != null) FAST_SCROLL_WIDTH else 0.dp).testTag("songs_list"),
         state = listState,
         contentPadding = PaddingValues(bottom = 8.dp),
     ) {

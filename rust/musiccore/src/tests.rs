@@ -369,6 +369,31 @@ fn unused_artwork_is_pruned() {
     assert!(Path::new(&left).exists());
 }
 
+#[test]
+fn missing_artwork_is_extracted_again() {
+    // Khôi phục từ bản sao lưu: DB còn, thư mục artwork thì không (bị loại khỏi sao lưu).
+    let dir = TestDir::new("restore-art");
+    let lib = dir.library();
+    let a = dir.path("Music/A/a.wav");
+    let b = dir.path("Music/B/b.wav");
+    write_song(&a, &Song { title: "A", artist: "X", album: Some("A"), track: 1, picture: Some(b"art-a") });
+    write_song(&b, &Song { title: "B", artist: "Y", album: Some("B"), track: 1, picture: None });
+    let entries = vec![entry(1, &a, 1), entry(2, &b, 1)];
+    lib.sync_impl(entries.clone(), &dir.art_dir(), None).unwrap();
+    let id_a = lib.tracks(TrackSort::Title).unwrap()[0].id;
+
+    std::fs::remove_dir_all(dir.art_dir()).unwrap();
+    let r = lib.sync_impl(entries.clone(), &dir.art_dir(), None).unwrap();
+    assert_eq!((r.updated, r.unchanged), (1, 1), "chỉ bài có ảnh được đọc lại");
+    let t = &lib.tracks(TrackSort::Title).unwrap()[0];
+    assert_eq!(t.id, id_a, "giữ id bài");
+    assert_eq!(std::fs::read(t.artwork.as_ref().unwrap()).unwrap(), b"art-a");
+
+    // Lần sau không còn gì để làm.
+    let r = lib.sync_impl(entries, &dir.art_dir(), None).unwrap();
+    assert_eq!((r.updated, r.unchanged), (0, 2));
+}
+
 /// Thư viện nhỏ 4 bài để thử playlist/yêu thích/lịch sử. Trả về (thư mục, thư viện, id theo tên bài).
 fn small_library(name: &str) -> (TestDir, Arc<MusicLibrary>, std::collections::HashMap<String, i64>) {
     let dir = TestDir::new(name);
