@@ -255,3 +255,39 @@ fn unreadable_file_falls_back_to_mediastore_data() {
     assert_eq!(t.duration_ms, 1234);
     assert_eq!(t.media_id, 7);
 }
+
+#[test]
+fn cleans_junk_tags_and_filename_titles() {
+    let dir = TestDir::new("junk");
+    let lib = dir.library();
+
+    // Bài có tag nhưng album là quảng cáo, nghệ sĩ lặp lại.
+    let tagged = dir.path("Music/nct.wav");
+    write_song(
+        &tagged,
+        &Song {
+            title: "Ếch Ngoài Đáy Giếng",
+            artist: "Phương Mỹ Chi, Phương Mỹ Chi, ROSÉ",
+            album: Some("NhacCuaTui.com"),
+            track: 0,
+            picture: None,
+        },
+    );
+    // File không đọc được tag, MediaStore chỉ có tên file.
+    let bad = dir.path("Music/03 - Bài Ca Tôm Cá - YouTube (320 Kbps).mp3");
+    std::fs::write(&bad, b"not audio").unwrap();
+    let mut e = entry(2, &bad, 1);
+    e.title = Some("03 - Bài Ca Tôm Cá - YouTube (320 Kbps)".into());
+
+    lib.sync_impl(vec![entry(1, &tagged, 1), e], &dir.art_dir(), None).unwrap();
+    let tracks = lib.tracks(TrackSort::Title).unwrap();
+
+    let t = tracks.iter().find(|t| t.media_id == 1).unwrap();
+    assert_eq!(t.album, None);
+    assert_eq!(t.album_artist.as_deref(), Some("Phương Mỹ Chi, ROSÉ"));
+    assert_eq!(t.artist.as_deref(), Some("Phương Mỹ Chi, ROSÉ"));
+
+    let t = tracks.iter().find(|t| t.media_id == 2).unwrap();
+    assert_eq!(t.title, "Bài Ca Tôm Cá");
+    assert_eq!(t.track_number, Some(3));
+}

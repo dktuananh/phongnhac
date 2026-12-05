@@ -4,7 +4,9 @@ import android.content.Context
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
+import android.util.Log
 import dev.musicapp.core.AlbumSummary
 import dev.musicapp.core.ArtistSummary
 import dev.musicapp.core.FolderSummary
@@ -99,8 +101,12 @@ class LibraryRepository(
                 rerunRequested = false
                 try {
                     val report = withContext(Dispatchers.IO) {
+                        val t0 = SystemClock.elapsedRealtime()
                         val entries = MediaStoreScanner.query(context)
-                        library.await().sync(entries, artDir.path, progressListener)
+                        val t1 = SystemClock.elapsedRealtime()
+                        library.await().sync(entries, artDir.path, progressListener).also {
+                            Log.i(TAG, "sync: mediastore=${t1 - t0}ms $it")
+                        }
                     }
                     _scanState.value = ScanState.Finished(report)
                 } catch (e: CancellationException) {
@@ -123,7 +129,19 @@ class LibraryRepository(
     }
 
     private suspend fun <T> query(block: MusicLibrary.() -> T): T =
-        withContext(Dispatchers.IO) { library.await().block() }
+        withContext(Dispatchers.IO) {
+            val lib = library.await()
+            val t0 = SystemClock.elapsedRealtime()
+            lib.block().also {
+                val ms = SystemClock.elapsedRealtime() - t0
+                if (ms >= SLOW_QUERY_MS) Log.i(TAG, "query ${ms}ms (${(it as? List<*>)?.size ?: "-"} rows)")
+            }
+        }
+
+    private companion object {
+        const val TAG = "Library"
+        const val SLOW_QUERY_MS = 16L
+    }
 
     suspend fun tracks(sort: TrackSort): List<Track> = query { tracks(sort) }
     suspend fun albums(): List<AlbumSummary> = query { albums() }

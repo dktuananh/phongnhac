@@ -11,6 +11,7 @@ use rayon::prelude::*;
 use rusqlite::params;
 
 use crate::artwork::{folder_cover, store_embedded};
+use crate::clean::{dedupe_artists, meaningful, title_from_filename};
 use crate::db::MusicLibrary;
 use crate::error::CoreError;
 use crate::tags::{parse_file, TrackMeta};
@@ -53,12 +54,6 @@ struct Parsed {
     is_new: bool,
     meta: Option<TrackMeta>,
     artwork: Option<String>,
-}
-
-fn non_empty(s: Option<&str>) -> Option<String> {
-    s.map(str::trim)
-        .filter(|v| !v.is_empty() && *v != "<unknown>")
-        .map(str::to_string)
 }
 
 /// Khoá nhóm album: (nghệ sĩ album || nghệ sĩ) + tên album, đã bỏ dấu.
@@ -223,13 +218,21 @@ fn write_row(stmt: &mut rusqlite::CachedStatement<'_>, p: &Parsed) -> Result<(),
         .map(|d| d.to_string_lossy().into_owned())
         .unwrap_or_default();
 
-    let title = non_empty(m.and_then(|m| m.title.as_deref()))
-        .or_else(|| non_empty(e.title.as_deref()))
-        .unwrap_or_else(|| file_stem.clone());
-    let artist = non_empty(m.and_then(|m| m.artist.as_deref())).or_else(|| non_empty(e.artist.as_deref()));
+    // Tag → MediaStore → tên file (đã làm sạch). MediaStore đặt title = tên file khi không có tag.
+    let tag_title = meaningful(m.and_then(|m| m.title.as_deref()))
+        .or_else(|| meaningful(e.title.as_deref()))
+        .filter(|t| *t != file_stem);
+    let (title, filename_track) = match tag_title {
+        Some(t) => (t, None),
+        None => title_from_filename(&file_stem),
+    };
+    let track_number = m.and_then(|m| m.track_number).or(filename_track);
+    let artist = meaningful(m.and_then(|m| m.artist.as_deref()))
+        .or_else(|| meaningful(e.artist.as_deref()))
+        .map(|a| dedupe_artists(&a));
     // Album chỉ lấy từ tag: MediaStore điền tên thư mục khi file không có tag album.
-    let album = non_empty(m.and_then(|m| m.album.as_deref()));
-    let album_artist = non_empty(m.and_then(|m| m.album_artist.as_deref()));
+    let album = meaningful(m.and_then(|m| m.album.as_deref()));
+    let album_artist = meaningful(m.and_then(|m| m.album_artist.as_deref())).map(|a| dedupe_artists(&a));
     let duration_ms = m.map(|m| m.duration_ms).filter(|d| *d > 0).unwrap_or(e.duration_ms);
 
     let key = album_key(album_artist.as_deref(), artist.as_deref(), album.as_deref());
@@ -254,8 +257,8 @@ fn write_row(stmt: &mut rusqlite::CachedStatement<'_>, p: &Parsed) -> Result<(),
         artist,
         album,
         album_artist,
-        m.and_then(|m| m.genre.clone()),
-        m.and_then(|m| m.track_number),
+        meaningful(m.and_then(|m| m.genre.as_deref())),
+        track_number,
         m.and_then(|m| m.disc_number),
         m.and_then(|m| m.year),
         duration_ms as i64,

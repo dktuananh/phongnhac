@@ -181,6 +181,12 @@ impl MusicLibrary {
             conn.execute_batch(crate::queue::SCHEMA_V4)?;
             conn.pragma_update(None, "user_version", 4)?;
         }
+        if version < 5 {
+            // v5: làm sạch tag rác/tên file (clean.rs). Đánh dấu mọi bài "đã đổi" để lần sync sau
+            // đọc lại tag mà vẫn giữ id (hàng đợi đã lưu không bị mất).
+            conn.execute_batch("UPDATE tracks SET modified_s = -1;")?;
+            conn.pragma_update(None, "user_version", 5)?;
+        }
         Ok(())
     }
 
