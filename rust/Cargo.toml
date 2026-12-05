@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["musiccore", "uniffi-bindgen"]
+
+[workspace.dependencies]
+uniffi = "0.28.3"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+# Không strip ở đây: uniffi-bindgen (library mode) đọc metadata từ symbol của .so.
+# AGP sẽ tự strip thư viện native khi đóng gói APK/AAB.
+strip = false

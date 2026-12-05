@@ -1,0 +1,18 @@
+[package]
+name = "musiccore"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Lõi thư viện nhạc offline: quét, đọc tag, SQLite, tìm kiếm"
+
+[lib]
+name = "musiccore"
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+uniffi = { workspace = true }
+lofty = "0.21"
+rusqlite = { version = "0.32", features = ["bundled"] }
+rayon = "1.10"
+thiserror = "2"
+unicode-normalization = "0.1"
