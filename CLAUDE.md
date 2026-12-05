@@ -123,9 +123,9 @@ $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
   PC 20.000 bài: `tracks()` 65–110 ms, tìm kiếm 8–13 ms → chưa cần phân trang.
 - Giai đoạn 4 (xong): tìm kiếm (bài/album/nghệ sĩ, 29 ms trên emulator 10.000 bài),
   playlist (kéo thả, nhập/xuất .m3u), Yêu thích/Nghe gần đây/Nghe nhiều, tách nhiều nghệ sĩ.
-- Giai đoạn 5 (đang làm, nhánh `phase-5-sound`): ReplayGain theo bài/album, EQ 10 preset + tuỳ chỉnh, tốc độ phát,
-  lời bài (.lrc/nhúng). Đã kiểm trên emulator (EQ gắn vào session, volume −6/−12 dB đúng, tốc độ 1,5).
-  Chưa nghe thử gapless + EQ trên máy thật. Tiếp theo (Giai đoạn 6): Android Auto, widget, phím tắt "Phát ngẫu nhiên", Material You.
+- Giai đoạn 5 (xong): ReplayGain theo bài/album, EQ 10 preset + tuỳ chỉnh, tốc độ phát,
+  lời bài (.lrc/nhúng). Đã kiểm trên emulator (EQ gắn vào session, volume −6/−12 dB đúng, tốc độ 1,5)
+  và nghe thử trên máy thật (gapless, EQ, ReplayGain ổn). Tiếp theo (Giai đoạn 6): Android Auto, widget, phím tắt "Phát ngẫu nhiên", Material You.
 - Còn nợ: chưa đo độ mượt cuộn trên máy thật với thư viện lớn
   (emulator không đo jank đáng tin).
   Khi đang xáo trộn: "Phát tiếp theo" không chắc phát ngay sau (thứ tự xáo trộn của ExoPlayer), kéo thả bị tắt,
