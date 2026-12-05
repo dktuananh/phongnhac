@@ -1,6 +1,7 @@
 package dev.musicapp.playback
 
 import androidx.media3.common.MediaItem
+import androidx.media3.session.MediaSession
 
 /** Trạng thái hàng đợi cần lưu (id = `MediaItem.mediaId`). */
 data class QueueSnapshot(
@@ -33,10 +34,37 @@ fun interface PlayHistory {
     suspend fun recordPlay(mediaId: String)
 }
 
+/**
+ * Cây duyệt thư viện cho Android Auto và các trình duyệt media khác. Module app cài đặt bằng lõi Rust.
+ * Mục duyệt được có `isBrowsable`; mục phát được chỉ cần `mediaId` — [resolve] đổi thành hàng đợi có URI.
+ */
+interface MediaCatalog {
+    /** Mục gốc (không có con trực tiếp ở đây; xem [children] với [ROOT_ID]). */
+    fun root(): MediaItem
+
+    /** Con của một mục duyệt được; null nếu không có mục đó. */
+    suspend fun children(parentId: String): List<MediaItem>?
+
+    suspend fun item(mediaId: String): MediaItem?
+
+    suspend fun search(query: String): List<MediaItem>
+
+    /**
+     * Hàng đợi để phát khi trình duyệt chọn [item]: bài trong một danh sách → cả danh sách, bắt đầu từ bài đó;
+     * item chỉ có `requestMetadata.searchQuery` (lệnh giọng nói) → kết quả tìm, query rỗng → phát ngẫu nhiên tất cả.
+     */
+    suspend fun resolve(item: MediaItem): MediaSession.MediaItemsWithStartPosition?
+
+    companion object {
+        const val ROOT_ID = "root"
+    }
+}
+
 /** `Application` cài đặt interface này để cung cấp phụ thuộc cho [MusicService]. */
 interface PlaybackHost {
     val queueStore: QueueStore
     val playHistory: PlayHistory
+    val catalog: MediaCatalog
 }
 
 /** Lệnh tuỳ chỉnh giữa UI và [MusicService]. */

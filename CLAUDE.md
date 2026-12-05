@@ -19,6 +19,11 @@ Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI 
     hẹn giờ đọc từ session extras), thao tác hàng đợi. `Track.toMediaItem()`: `mediaId` = id bài trong DB,
     URI MediaStore, metadata từ tag Rust, extras `album_key`/`artist_key`.
   - `player/LibraryQueueStore`: cài `QueueStore` + `PlayHistory` bằng lõi Rust; `MusicApp` cài `PlaybackHost` để service lấy nó.
+  - `player/LibraryCatalog`: cây duyệt cho Android Auto (`MediaCatalog`): gốc 4 tab Playlist/Album/Nghệ sĩ/Bài hát.
+    Mã mục bài = `"<mã danh sách>|<id bài>"` → chọn bài phát cả danh sách từ bài đó; hàng đợi vẫn dùng id bài.
+    `data/ArtworkProvider` (`content://dev.musicapp.artwork/<đường dẫn>`, exported, chỉ đọc, chỉ ảnh trong
+    `filesDir/artwork` hoặc cover.jpg/folder.jpg…) để Auto đọc ảnh bìa.
+  - `AppShortcuts`: phím tắt "Phát ngẫu nhiên"/"Tiếp tục phát" (`res/xml/shortcuts.xml`, xử lý trong `MainActivity`).
   - `ui/`: `MusicAppRoot` (quyền, NavHost, `LocalTrackActions` cho menu ⋮ của bài), `player/MiniPlayer`
     (thanh tiến trình; chạm → Đang phát, nhấn giữ + kéo ngang → tua, thả tay mới seek),
     `library/` (5 tab: Bài hát, Playlist — kèm Yêu thích/Nghe gần đây/Nghe nhiều, Album, Nghệ sĩ, Thư mục; cột A–Z
@@ -26,7 +31,7 @@ Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI 
     playlist kéo thả, đổi tên, xuất .m3u8, xoá), `search/` (bài + album + nghệ sĩ), `components/PlaylistDialogs`,
     `player/` (Đang phát + nút tim/lời/âm thanh/tốc độ, Hàng đợi kéo thả — `sh.calvin.reorderable`, `LyricsScreen`:
     lời đồng bộ tự cuộn + chạm để tua), `settings/` (Cài đặt, xoá lịch sử, `SoundScreen`: tốc độ, ReplayGain, EQ).
-- `android/playback` — `MusicService` (Media3 `MediaSessionService` + ExoPlayer), `PlayerConnection`, `PlaybackHost`
+- `android/playback` — `MusicService` (Media3 `MediaLibraryService` + ExoPlayer), `PlayerConnection`, `PlaybackHost`
   (interface `QueueStore`, `PlayHistory`, lệnh tuỳ chỉnh `PlaybackCommands`). Service lưu hàng đợi (debounce 400 ms + mỗi 15 s
   khi phát), khôi phục khi tạo lại và qua `onPlaybackResumption`, hẹn giờ tắt (phút + fade 5 s, hoặc hết bài), bỏ qua bài lỗi,
   ghi một lượt nghe khi bài đã phát thật 30 s (hoặc nửa bài nếu ngắn hơn 1 phút).
@@ -36,6 +41,12 @@ Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI 
   (`PlaybackParameters`, giữ cao độ), ReplayGain qua `player.volume` (≤ 1 nên gain dương bị chặn; giới hạn bởi peak;
   bài không tag −6 dB; nhân với `fadeFactor` của hẹn giờ), EQ `audiofx.Equalizer` trên `audioSessionId` — mô hình 5 dải
   riêng (60…14k Hz) nội suy theo log tần số sang dải của thiết bị. Tag ReplayGain đi qua extras của `MediaItem`.
+  Android Auto: `MediaLibrarySession` lấy cây từ `PlaybackHost.catalog`; `onSetMediaItems`/`onAddMediaItems` đổi mục chỉ có
+  mediaId/searchQuery (Auto, lệnh giọng nói; query rỗng = phát ngẫu nhiên tất cả) thành hàng đợi có URI. Auto không thấy
+  hàng đợi (cùng lý do `COMMAND_GET_TIMELINE` ở trên). 5 bài lỗi liên tiếp → dừng, không nhảy qua cả hàng đợi.
+  `NowPlayingWidget` (RemoteViews, màu Material You trên Android 12+): service cập nhật khi đổi bài/trạng thái và lưu
+  trạng thái cuối. Nút ▶ gửi qua `MediaButtonReceiver` (khởi động được service đã chết); ⏮/⏭ gửi thẳng vào service —
+  `MediaButtonReceiver` của Media3 bỏ qua mọi phím khác ▶.
   Module này không phụ thuộc Rust.
   **Mọi thứ về phát nhạc nằm ở đây, bằng Kotlin/Media3. Không đưa phát nhạc vào Rust.**
 - `android/core-rust` — module Android chứa `.so` và binding Kotlin sinh tự động (package `dev.musicapp.core`).
@@ -92,6 +103,9 @@ powershell -File scripts/build-rust.ps1
 $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
 .\gradlew :app:installDebug
 .\gradlew :app:installRelease   # để đo hiệu năng
+# Test duyệt thư viện kiểu Android Auto (emulator có thư viện). Thiếu cờ này AGP gỡ app sau test → mất dữ liệu + quyền.
+$env:ANDROID_SERIAL = 'emulator-5554'
+.\gradlew :app:connectedDebugAndroidTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true
 ```
 
 ## Quy ước
@@ -126,7 +140,10 @@ $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
   playlist (kéo thả, nhập/xuất .m3u), Yêu thích/Nghe gần đây/Nghe nhiều, tách nhiều nghệ sĩ.
 - Giai đoạn 5 (xong): ReplayGain theo bài/album, EQ 10 preset + tuỳ chỉnh, tốc độ phát,
   lời bài (.lrc/nhúng). Đã kiểm trên emulator (EQ gắn vào session, volume −6/−12 dB đúng, tốc độ 1,5)
-  và nghe thử trên máy thật (gapless, EQ, ReplayGain ổn). Tiếp theo (Giai đoạn 6): Android Auto, widget, phím tắt "Phát ngẫu nhiên", Material You.
+  và nghe thử trên máy thật (gapless, EQ, ReplayGain ổn).
+- Giai đoạn 6 (đang làm, nhánh `phase-6-polish`): mini player có thanh tiến trình + nhấn giữ kéo để tua, icon app
+  thích ứng (lớp monochrome cho icon theo chủ đề), phím tắt, widget, Android Auto. Auto mới kiểm bằng `AutoBrowseTest`
+  (MediaBrowser hệ thống trên emulator), chưa thử trên xe/DHU. File `--tiny` (1 kHz) không phát được trên emulator API 37.
 - Còn nợ: chưa đo độ mượt cuộn trên máy thật với thư viện lớn
   (emulator không đo jank đáng tin).
   Khi đang xáo trộn: "Phát tiếp theo" không chắc phát ngay sau (thứ tự xáo trộn của ExoPlayer), kéo thả bị tắt,
