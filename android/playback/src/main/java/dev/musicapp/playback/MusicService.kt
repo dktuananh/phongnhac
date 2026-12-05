@@ -1,6 +1,7 @@
 package dev.musicapp.playback
 
 import android.app.PendingIntent
+import android.media.audiofx.Equalizer
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
@@ -9,6 +10,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -34,6 +36,7 @@ import kotlinx.coroutines.launch
  * - lưu hàng đợi + vị trí (qua [QueueStore]) và khôi phục khi tạo lại / khi hệ thống yêu cầu tiếp tục phát,
  * - hẹn giờ tắt (lệnh [PlaybackCommands.SET_SLEEP_TIMER]),
  * - ghi lượt nghe (qua [PlayHistory]) khi một bài đã phát đủ lâu,
+ * - âm thanh theo [PlaybackSettings]: ReplayGain (qua âm lượng player), equalizer, tốc độ phát,
  * - tự bỏ qua bài lỗi (file bị xoá/hỏng).
  */
 @OptIn(UnstableApi::class) // pauseAtEndOfMediaItems
@@ -43,6 +46,7 @@ class MusicService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     private lateinit var store: QueueStore
     private lateinit var history: PlayHistory
+    private lateinit var sound: PlaybackSettings
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var saveJob: Job? = null
@@ -55,6 +59,7 @@ class MusicService : MediaSessionService() {
         val host = application as PlaybackHost
         store = host.queueStore
         history = host.playHistory
+        sound = PlaybackSettings.get(this)
         player = ExoPlayer.Builder(this)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -78,6 +83,9 @@ class MusicService : MediaSessionService() {
             )
         }
         session = builder.build()
+
+        // Áp dụng cài đặt âm thanh ngay và mỗi khi người dùng đổi.
+        scope.launch { sound.state.collect { applySound(it) } }
 
         // Khôi phục hàng đợi lần trước (tạm dừng, chưa phát) để UI hiện lại bài đang nghe.
         scope.launch {
@@ -104,6 +112,7 @@ class MusicService : MediaSessionService() {
 
     override fun onDestroy() {
         saveNow(full = false)
+        releaseEqualizer()
         session?.run {
             player.release()
             release()
@@ -117,7 +126,10 @@ class MusicService : MediaSessionService() {
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
-            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) playCounter.newItem()
+            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                playCounter.newItem()
+                applyVolume()
+            }
             if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED)) {
                 playCounter.update()
             }
@@ -145,6 +157,11 @@ class MusicService : MediaSessionService() {
                 player.prepare()
                 player.play()
             }
+        }
+
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            releaseEqualizer()
+            applyEqualizer(sound.state.value)
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -252,6 +269,59 @@ class MusicService : MediaSessionService() {
         }
     }
 
+    // ---------- Âm thanh ----------
+
+    /** Hệ số làm nhỏ dần khi hẹn giờ tắt (1 = bình thường); nhân với ReplayGain. */
+    private var fadeFactor = 1f
+    private var equalizer: Equalizer? = null
+
+    private fun applySound(s: SoundSettings) {
+        applyVolume()
+        if (player.playbackParameters.speed != s.speed) player.playbackParameters = PlaybackParameters(s.speed)
+        applyEqualizer(s)
+    }
+
+    private fun applyVolume() {
+        val tags = ReplayGainTags.from(player.currentMediaItem?.mediaMetadata?.extras)
+        player.volume = tags.volume(sound.state.value) * fadeFactor
+    }
+
+    private fun applyEqualizer(s: SoundSettings) {
+        if (!s.eqEnabled) {
+            equalizer?.enabled = false
+            return
+        }
+        val eq = equalizer ?: createEqualizer() ?: return
+        try {
+            val (min, max) = eq.bandLevelRange.let { it[0].toInt() to it[1].toInt() }
+            for (band in 0 until eq.numberOfBands) {
+                val hz = eq.getCenterFreq(band.toShort()) / 1000.0 // milliHz → Hz
+                val mb = (EqPreset.levelAt(s.eqLevels, hz) * 100).toInt().coerceIn(min, max)
+                eq.setBandLevel(band.toShort(), mb.toShort())
+            }
+            eq.enabled = true
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Không chỉnh được equalizer", e)
+        }
+    }
+
+    private fun createEqualizer(): Equalizer? {
+        val sessionId = player.audioSessionId
+        if (sessionId == C.AUDIO_SESSION_ID_UNSET) return null
+        return try {
+            Equalizer(0, sessionId).also { equalizer = it }
+        } catch (e: RuntimeException) {
+            // Vài máy/emulator không có hiệu ứng equalizer.
+            Log.w(TAG, "Thiết bị không hỗ trợ equalizer", e)
+            null
+        }
+    }
+
+    private fun releaseEqualizer() {
+        equalizer?.release()
+        equalizer = null
+    }
+
     // ---------- Hẹn giờ tắt ----------
 
     private fun setSleepTimer(minutes: Int, endOfTrack: Boolean) {
@@ -285,11 +355,13 @@ class MusicService : MediaSessionService() {
     private suspend fun fadeOutAndPause() {
         val steps = 20
         for (i in steps downTo 1) {
-            player.volume = i / steps.toFloat()
+            fadeFactor = i / steps.toFloat()
+            applyVolume()
             delay(FADE_MS / steps)
         }
         player.pause()
-        player.volume = 1f
+        fadeFactor = 1f
+        applyVolume()
     }
 
     private fun publishSleepState(endMs: Long, endOfTrack: Boolean) {

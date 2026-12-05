@@ -56,6 +56,8 @@ import dev.musicapp.ui.components.TrackActions
 import dev.musicapp.ui.player.NowPlayingScreen
 import dev.musicapp.ui.player.QueueScreen
 import dev.musicapp.ui.settings.SettingsScreen
+import dev.musicapp.ui.settings.SoundScreen
+import dev.musicapp.ui.player.LyricsScreen
 import dev.musicapp.ui.detail.DetailScreen
 import dev.musicapp.ui.detail.DetailSource
 import dev.musicapp.ui.library.LibraryScreen
@@ -73,6 +75,8 @@ private object Routes {
     const val PLAYER = "player"
     const val QUEUE = "queue"
     const val SETTINGS = "settings"
+    const val SOUND = "sound"
+    const val LYRICS = "lyrics"
     const val SEARCH = "search"
     const val PLAYLIST = "playlist/{id}"
     const val SMART = "smart/{key}"
@@ -190,12 +194,25 @@ fun MusicAppRoot(container: AppContainer) {
                         },
                         onClose = { nav.popBackStack() },
                         onOpenQueue = { nav.navigate(Routes.QUEUE) },
+                        sound = container.sound,
+                        onOpenLyrics = { nav.navigate(Routes.LYRICS) },
+                        onOpenSound = { nav.navigate(Routes.SOUND) },
                         onOpenAlbum = { nav.navigate(Routes.album(it)) },
                         onOpenArtist = { nav.navigate(Routes.artist(it)) },
                     )
                 }
                 composable(Routes.SETTINGS) {
-                    SettingsScreen(container, onBack = { nav.popBackStack() })
+                    SettingsScreen(
+                        container,
+                        onBack = { nav.popBackStack() },
+                        onOpenSound = { nav.navigate(Routes.SOUND) },
+                    )
+                }
+                composable(Routes.SOUND) {
+                    SoundScreen(container.sound, onBack = { nav.popBackStack() })
+                }
+                composable(Routes.LYRICS) {
+                    LyricsScreen(container, onBack = { nav.popBackStack() })
                 }
                 composable(Routes.QUEUE) {
                     QueueScreen(container.player, onBack = { nav.popBackStack() })

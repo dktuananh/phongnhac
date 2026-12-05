@@ -525,6 +525,8 @@ fn migration_v6_backfills_split_artists() {
         conn.execute_batch(
             "DROP TABLE track_artists; DROP TABLE playlist_items; DROP TABLE playlists;
              DROP TABLE favorites; DROP TABLE plays;
+             ALTER TABLE tracks DROP COLUMN rg_track_gain; ALTER TABLE tracks DROP COLUMN rg_track_peak;
+             ALTER TABLE tracks DROP COLUMN rg_album_gain; ALTER TABLE tracks DROP COLUMN rg_album_peak;
              UPDATE tracks SET artist_key = 'cu', album_key = 'cu';
              PRAGMA user_version = 5;",
         )
@@ -535,4 +537,27 @@ fn migration_v6_backfills_split_artists() {
     assert_eq!(names, ["Đen", "MIN", "Snoop Dogg", "Sơn Tùng M-TP"]);
     assert_eq!(lib.albums().unwrap().iter().filter(|a| a.title.as_deref() == Some("Album A")).count(), 1);
     assert!(lib.tracks(TrackSort::Title).unwrap().iter().all(|t| t.artist_key != "cu"));
+}
+
+#[test]
+fn stores_replaygain_and_strips_channel_names() {
+    let dir = TestDir::new("rg");
+    let lib = dir.library();
+    let p = dir.path("Music/rg.wav");
+    write_song(&p, &Song { title: "Bài", artist: "Hà Anh Tuấn Official", album: Some("A"), track: 1, picture: None });
+    let mut file = lofty::read_from_path(&p).unwrap();
+    let tag = file.tag_mut(TagType::Id3v2).unwrap();
+    tag.insert_text(ItemKey::ReplayGainTrackGain, "-7.50 dB".into());
+    tag.insert_text(ItemKey::ReplayGainTrackPeak, "0.95".into());
+    tag.insert_text(ItemKey::ReplayGainAlbumGain, "-6.25 dB".into());
+    file.save_to_path(&p, WriteOptions::default()).unwrap();
+
+    lib.sync_impl(vec![entry(1, &p, 1)], &dir.art_dir(), None).unwrap();
+    let t = &lib.tracks(TrackSort::Title).unwrap()[0];
+    assert_eq!(t.rg_track_gain, Some(-7.5));
+    assert_eq!(t.rg_track_peak, Some(0.95));
+    assert_eq!(t.rg_album_gain, Some(-6.25));
+    assert_eq!(t.rg_album_peak, None);
+    assert_eq!(t.artist.as_deref(), Some("Hà Anh Tuấn"));
+    assert_eq!(lib.artists().unwrap()[0].name.as_deref(), Some("Hà Anh Tuấn"));
 }

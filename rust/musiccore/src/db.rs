@@ -72,7 +72,7 @@ CREATE INDEX idx_tracks_title_sort ON tracks(title_sort);
 "#;
 
 pub(crate) const TRACK_COLUMNS: &str = "id, media_id, path, title, artist, album, album_artist, \
-     genre, track_number, disc_number, year, duration_ms, artwork, album_key, artist_key, folder";
+     genre, track_number, disc_number, year, duration_ms, artwork, album_key, artist_key, folder,      rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak";
 
 /// Một bài trong thư viện, đã hợp nhất tag (Rust) với dữ liệu dự phòng từ MediaStore.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -95,6 +95,11 @@ pub struct Track {
     pub album_key: String,
     pub artist_key: String,
     pub folder: String,
+    /// ReplayGain (dB) và đỉnh (tuyến tính) từ tag, nếu có.
+    pub rg_track_gain: Option<f32>,
+    pub rg_track_peak: Option<f32>,
+    pub rg_album_gain: Option<f32>,
+    pub rg_album_peak: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -212,6 +217,17 @@ impl MusicLibrary {
             tx.pragma_update(None, "user_version", 6)?;
             tx.commit()?;
         }
+        if version < 7 {
+            // v7: ReplayGain; bỏ đuôi kênh ("OFFICIAL") khỏi tên nghệ sĩ. Đọc lại tag, giữ id.
+            conn.execute_batch(
+                "ALTER TABLE tracks ADD COLUMN rg_track_gain REAL;
+                 ALTER TABLE tracks ADD COLUMN rg_track_peak REAL;
+                 ALTER TABLE tracks ADD COLUMN rg_album_gain REAL;
+                 ALTER TABLE tracks ADD COLUMN rg_album_peak REAL;
+                 UPDATE tracks SET modified_s = -1;",
+            )?;
+            conn.pragma_update(None, "user_version", 7)?;
+        }
         Ok(())
     }
 
@@ -238,6 +254,10 @@ impl MusicLibrary {
             album_key: r.get(b + 13)?,
             artist_key: r.get(b + 14)?,
             folder: r.get(b + 15)?,
+            rg_track_gain: r.get(b + 16)?,
+            rg_track_peak: r.get(b + 17)?,
+            rg_album_gain: r.get(b + 18)?,
+            rg_album_peak: r.get(b + 19)?,
         })
     }
 

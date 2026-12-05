@@ -10,6 +10,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import dev.musicapp.core.Track
+import dev.musicapp.playback.ReplayGainTags
 import dev.musicapp.data.MediaStoreScanner
 import dev.musicapp.playback.PlaybackCommands
 import dev.musicapp.playback.PlayerConnection
@@ -296,6 +297,7 @@ fun Track.toMediaItem(): MediaItem =
                     Bundle().apply {
                         putString(EXTRA_ALBUM_KEY, albumKey)
                         putString(EXTRA_ARTIST_KEY, artistKey)
+                        ReplayGainTags(rgTrackGain, rgTrackPeak, rgAlbumGain, rgAlbumPeak).toBundle(this)
                     }
                 )
                 .build()

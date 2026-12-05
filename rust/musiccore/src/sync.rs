@@ -212,9 +212,10 @@ const UPSERT: &str = r#"
 INSERT INTO tracks (
     media_id, path, folder, size, modified_s, added_s, title, artist, album, album_artist,
     genre, track_number, disc_number, year, duration_ms, bitrate_kbps, sample_rate, artwork,
-    tag_ok, album_key, artist_key, title_sort, artist_sort, album_sort, search_key)
+    tag_ok, album_key, artist_key, title_sort, artist_sort, album_sort, search_key,
+    rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-        ?19, ?20, ?21, ?22, ?23, ?24, ?25)
+        ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)
 ON CONFLICT(path) DO UPDATE SET
     media_id = excluded.media_id, folder = excluded.folder, size = excluded.size,
     modified_s = excluded.modified_s, added_s = excluded.added_s, title = excluded.title,
@@ -225,7 +226,9 @@ ON CONFLICT(path) DO UPDATE SET
     artwork = excluded.artwork, tag_ok = excluded.tag_ok, album_key = excluded.album_key,
     artist_key = excluded.artist_key, title_sort = excluded.title_sort,
     artist_sort = excluded.artist_sort, album_sort = excluded.album_sort,
-    search_key = excluded.search_key
+    search_key = excluded.search_key, rg_track_gain = excluded.rg_track_gain,
+    rg_track_peak = excluded.rg_track_peak, rg_album_gain = excluded.rg_album_gain,
+    rg_album_peak = excluded.rg_album_peak
 RETURNING id
 "#;
 
@@ -332,6 +335,10 @@ fn write_row(stmt: &mut rusqlite::CachedStatement<'_>, artists: &mut ArtistWrite
         sort_key(artist.as_deref().unwrap_or("")),
         sort_key(album.as_deref().unwrap_or("")),
         search_key,
+        m.and_then(|m| m.rg_track_gain),
+        m.and_then(|m| m.rg_track_peak),
+        m.and_then(|m| m.rg_album_gain),
+        m.and_then(|m| m.rg_album_peak),
     ], |r| r.get(0))?;
     artists.write(id, artist.as_deref())?;
     Ok(())

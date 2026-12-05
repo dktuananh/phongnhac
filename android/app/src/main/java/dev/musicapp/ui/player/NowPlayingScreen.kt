@@ -19,6 +19,15 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.layout.Box
+import dev.musicapp.playback.PlaybackSettings
+import dev.musicapp.ui.settings.speedLabel
 import androidx.compose.material.icons.filled.BedtimeOff
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
@@ -76,9 +85,14 @@ fun NowPlayingScreen(
     onOpenQueue: () -> Unit,
     onOpenAlbum: (String) -> Unit,
     onOpenArtist: (String) -> Unit,
+    sound: PlaybackSettings,
+    onOpenLyrics: () -> Unit,
+    onOpenSound: () -> Unit,
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
     val favorites by favoriteIds.collectAsStateWithLifecycle()
+    val soundSettings by sound.state.collectAsStateWithLifecycle()
+    var showSpeedMenu by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -90,6 +104,8 @@ fun NowPlayingScreen(
                     IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, "Thu nhỏ") }
                 },
                 actions = {
+                    IconButton(onClick = onOpenLyrics) { Icon(Icons.Default.Lyrics, "Lời bài hát") }
+                    IconButton(onClick = onOpenSound) { Icon(Icons.Default.GraphicEq, "Âm thanh") }
                     val id = state.nowPlaying?.mediaId?.toLongOrNull()
                     if (id != null) {
                         val favorite = id in favorites
@@ -204,6 +220,28 @@ fun NowPlayingScreen(
                         modifier = Modifier.size(20.dp),
                     )
                     Text("  " + sleepLabel(state.sleepTimer))
+                }
+                Box {
+                    TextButton(onClick = { showSpeedMenu = true }) {
+                        Icon(Icons.Default.Speed, contentDescription = "Tốc độ phát", modifier = Modifier.size(20.dp))
+                        Text("  " + speedLabel(soundSettings.speed))
+                    }
+                    DropdownMenu(expanded = showSpeedMenu, onDismissRequest = { showSpeedMenu = false }) {
+                        PlaybackSettings.SPEEDS.forEach { speed ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        speedLabel(speed),
+                                        fontWeight = if (speed == soundSettings.speed) FontWeight.Bold else FontWeight.Normal,
+                                    )
+                                },
+                                onClick = {
+                                    sound.update { it.copy(speed = speed) }
+                                    showSpeedMenu = false
+                                },
+                            )
+                        }
+                    }
                 }
                 TextButton(onClick = onOpenQueue) {
                     Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null, modifier = Modifier.size(20.dp))

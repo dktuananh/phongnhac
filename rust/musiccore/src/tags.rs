@@ -23,6 +23,11 @@ pub struct TrackMeta {
     pub bitrate_kbps: Option<u32>,
     pub sample_rate: Option<u32>,
     pub has_artwork: bool,
+    /// ReplayGain (dB) và đỉnh (biên độ tuyến tính, 1.0 = full scale) — nếu file có tag.
+    pub rg_track_gain: Option<f32>,
+    pub rg_track_peak: Option<f32>,
+    pub rg_album_gain: Option<f32>,
+    pub rg_album_peak: Option<f32>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -45,6 +50,20 @@ fn clean(s: Option<Cow<'_, str>>) -> Option<String> {
 
 fn clean_str(s: Option<&str>) -> Option<String> {
     clean(s.map(Cow::Borrowed))
+}
+
+/// "-7.89 dB", "+1.2 dB", "-7,89" → số; bỏ giá trị vô lý.
+pub(crate) fn parse_gain(s: &str) -> Option<f32> {
+    let num: String = s
+        .trim()
+        .trim_end_matches(|c: char| c.is_alphabetic() || c.is_whitespace())
+        .replace(',', ".");
+    num.trim().parse::<f32>().ok().filter(|g| g.is_finite() && (-60.0..=60.0).contains(g))
+}
+
+/// "0.988547" → 0.988547; 0 hoặc âm coi như không có.
+pub(crate) fn parse_peak(s: &str) -> Option<f32> {
+    s.trim().replace(',', ".").parse::<f32>().ok().filter(|p| p.is_finite() && *p > 0.0 && *p < 100.0)
 }
 
 /// Ảnh bìa nhúng trong file: dữ liệu + đuôi file phù hợp.
@@ -107,6 +126,10 @@ pub(crate) fn parse_file(
         bitrate_kbps: props.audio_bitrate(),
         sample_rate: props.sample_rate(),
         has_artwork: tag.is_some_and(|t| !t.pictures().is_empty()),
+        rg_track_gain: tag.and_then(|t| t.get_string(&ItemKey::ReplayGainTrackGain)).and_then(parse_gain),
+        rg_track_peak: tag.and_then(|t| t.get_string(&ItemKey::ReplayGainTrackPeak)).and_then(parse_peak),
+        rg_album_gain: tag.and_then(|t| t.get_string(&ItemKey::ReplayGainAlbumGain)).and_then(parse_gain),
+        rg_album_peak: tag.and_then(|t| t.get_string(&ItemKey::ReplayGainAlbumPeak)).and_then(parse_peak),
     };
     Ok((meta, picture))
 }
@@ -173,6 +196,17 @@ pub(crate) mod tests {
         let path = std::env::temp_dir().join(format!("musiccore-{}-{name}.wav", std::process::id()));
         std::fs::File::create(&path).unwrap().write_all(&bytes).unwrap();
         path
+    }
+
+    #[test]
+    fn parses_replaygain_values() {
+        assert_eq!(parse_gain("-7.89 dB"), Some(-7.89));
+        assert_eq!(parse_gain("+1.50 dB"), Some(1.5));
+        assert_eq!(parse_gain("-3,2"), Some(-3.2));
+        assert_eq!(parse_gain("abc"), None);
+        assert_eq!(parse_gain("-999 dB"), None);
+        assert_eq!(parse_peak("0.988547"), Some(0.988547));
+        assert_eq!(parse_peak("0"), None);
     }
 
     #[test]
