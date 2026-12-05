@@ -8,6 +8,7 @@ uniffi::setup_scaffolding!();
 mod artwork;
 mod db;
 mod error;
+mod queue;
 mod sync;
 mod tags;
 mod text;
@@ -17,6 +18,7 @@ mod tests;
 
 pub use db::{AlbumSummary, ArtistSummary, FolderSummary, MusicLibrary, Track, TrackSort};
 pub use error::CoreError;
+pub use queue::QueueState;
 pub use sync::{MediaStoreEntry, ScanListener, SyncReport};
 pub use tags::{read_track, scan_tags, ScanFailure, ScanReport, TrackMeta};
 pub use text::{fold, fold_for_search};

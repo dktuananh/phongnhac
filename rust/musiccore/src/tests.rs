@@ -10,6 +10,7 @@ use lofty::prelude::*;
 use lofty::tag::{ItemKey, Tag, TagType};
 
 use crate::db::{MusicLibrary, TrackSort};
+use crate::queue::QueueState;
 use crate::sync::{MediaStoreEntry, ScanListener};
 
 struct TestDir(PathBuf);
@@ -188,6 +189,50 @@ fn artwork_is_deduplicated_and_folder_cover_is_used() {
     assert_eq!(std::fs::read(&art_a).unwrap(), png);
     assert!(tracks[2].artwork.as_deref().unwrap().ends_with("cover.jpg"));
     assert_eq!(std::fs::read_dir(dir.art_dir()).unwrap().count(), 1);
+}
+
+#[test]
+fn queue_round_trip_skips_removed_tracks() {
+    let dir = TestDir::new("queue");
+    let lib = dir.library();
+    assert_eq!(lib.load_queue().unwrap(), None);
+
+    let paths: Vec<PathBuf> = (0..4).map(|i| dir.path(&format!("Music/{i}.wav"))).collect();
+    for (i, p) in paths.iter().enumerate() {
+        let title = format!("Bài {i}");
+        write_song(p, &Song { title: &title, artist: "X", album: Some("Al"), track: i as u32 + 1, picture: None });
+    }
+    let entries: Vec<_> = paths.iter().enumerate().map(|(i, p)| entry(i as i64 + 1, p, 1)).collect();
+    lib.sync_impl(entries.clone(), &dir.art_dir(), None).unwrap();
+    let ids: Vec<i64> = lib.album_tracks(lib.albums().unwrap()[0].key.clone()).unwrap().iter().map(|t| t.id).collect();
+
+    // Hàng đợi: [3, 0, 2, 1] (theo thứ tự bài), đang phát phần tử thứ 2 (bài 2) ở 42 s.
+    let order = vec![ids[3], ids[0], ids[2], ids[1]];
+    lib.save_queue(QueueState { track_ids: order.clone(), index: 2, position_ms: 42_000, shuffle: true, repeat_mode: 2 })
+        .unwrap();
+    let loaded = lib.load_queue().unwrap().unwrap();
+    assert_eq!(loaded.track_ids, order);
+    assert_eq!((loaded.index, loaded.position_ms, loaded.shuffle, loaded.repeat_mode), (2, 42_000, true, 2));
+
+    lib.save_queue_position(3, 5_000).unwrap();
+    assert_eq!(lib.load_queue().unwrap().unwrap().index, 3);
+    let titles: Vec<String> = lib.tracks_by_ids(order.clone()).unwrap().into_iter().map(|t| t.title).collect();
+    assert_eq!(titles, vec!["Bài 3", "Bài 0", "Bài 2", "Bài 1"]);
+
+    // Xoá bài 0 (đứng trước) → index lùi 1, vẫn giữ vị trí.
+    lib.save_queue_position(2, 42_000).unwrap();
+    let without_0: Vec<_> = entries.iter().filter(|e| !e.path.ends_with("0.wav")).cloned().collect();
+    lib.sync_impl(without_0.clone(), &dir.art_dir(), None).unwrap();
+    let loaded = lib.load_queue().unwrap().unwrap();
+    assert_eq!(loaded.track_ids, vec![ids[3], ids[2], ids[1]]);
+    assert_eq!((loaded.index, loaded.position_ms), (1, 42_000));
+
+    // Xoá chính bài đang phát (bài 2) → chuyển sang bài kế tiếp, vị trí về 0.
+    let without_2: Vec<_> = without_0.into_iter().filter(|e| !e.path.ends_with("2.wav")).collect();
+    lib.sync_impl(without_2, &dir.art_dir(), None).unwrap();
+    let loaded = lib.load_queue().unwrap().unwrap();
+    assert_eq!(loaded.track_ids, vec![ids[3], ids[1]]);
+    assert_eq!((loaded.index, loaded.position_ms), (1, 0));
 }
 
 #[test]

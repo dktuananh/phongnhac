@@ -177,6 +177,10 @@ impl MusicLibrary {
             conn.execute_batch("DELETE FROM tracks;")?;
             conn.pragma_update(None, "user_version", 3)?;
         }
+        if version < 4 {
+            conn.execute_batch(crate::queue::SCHEMA_V4)?;
+            conn.pragma_update(None, "user_version", 4)?;
+        }
         Ok(())
     }
 

@@ -1,6 +1,8 @@
 package dev.musicapp.ui
 
 import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.clickable
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,12 +44,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import dev.musicapp.AppContainer
 import dev.musicapp.player.PlayerController
 import dev.musicapp.player.PlayerState
 import dev.musicapp.ui.components.Artwork
+import dev.musicapp.ui.components.LocalTrackActions
+import dev.musicapp.ui.components.TrackActions
+import dev.musicapp.ui.player.NowPlayingScreen
+import dev.musicapp.ui.player.QueueScreen
 import dev.musicapp.ui.detail.DetailScreen
 import dev.musicapp.ui.detail.DetailSource
 import dev.musicapp.ui.library.LibraryScreen
@@ -56,6 +64,8 @@ private object Routes {
     const val ALBUM = "album/{key}"
     const val ARTIST = "artist/{key}"
     const val FOLDER = "folder/{key}"
+    const val PLAYER = "player"
+    const val QUEUE = "queue"
 
     fun album(key: String) = "album/${Uri.encode(key)}"
     fun artist(key: String) = "artist/${Uri.encode(key)}"
@@ -87,27 +97,61 @@ fun MusicAppRoot(container: AppContainer) {
     val player by container.player.state.collectAsStateWithLifecycle()
     val keyArg = listOf(navArgument("key") { type = NavType.StringType })
 
-    Column(Modifier.fillMaxSize()) {
-        NavHost(nav, startDestination = Routes.LIBRARY, modifier = Modifier.weight(1f)) {
-            composable(Routes.LIBRARY) {
-                LibraryScreen(
-                    container = container,
-                    onOpenAlbum = { nav.navigate(Routes.album(it)) },
-                    onOpenArtist = { nav.navigate(Routes.artist(it)) },
-                    onOpenFolder = { nav.navigate(Routes.folder(it)) },
-                )
+    val route = nav.currentBackStackEntryAsState().value?.destination?.route
+    val trackActions = remember(nav) {
+        TrackActions(
+            playNext = {
+                container.player.playNext(listOf(it))
+                Toast.makeText(context, "Sẽ phát tiếp theo", Toast.LENGTH_SHORT).show()
+            },
+            addToQueue = {
+                container.player.addToQueue(listOf(it))
+                Toast.makeText(context, "Đã thêm vào hàng đợi", Toast.LENGTH_SHORT).show()
+            },
+            openAlbum = { nav.navigate(Routes.album(it.albumKey)) },
+            openArtist = { nav.navigate(Routes.artist(it.artistKey)) },
+        )
+    }
+
+    CompositionLocalProvider(LocalTrackActions provides trackActions) {
+        Column(Modifier.fillMaxSize()) {
+            NavHost(nav, startDestination = Routes.LIBRARY, modifier = Modifier.weight(1f)) {
+                composable(Routes.LIBRARY) {
+                    LibraryScreen(
+                        container = container,
+                        onOpenAlbum = { nav.navigate(Routes.album(it)) },
+                        onOpenArtist = { nav.navigate(Routes.artist(it)) },
+                        onOpenFolder = { nav.navigate(Routes.folder(it)) },
+                    )
+                }
+                composable(Routes.ALBUM, keyArg) { entry ->
+                    DetailScreen(container, DetailSource.Album(entry.key()), onBack = { nav.popBackStack() })
+                }
+                composable(Routes.ARTIST, keyArg) { entry ->
+                    DetailScreen(container, DetailSource.Artist(entry.key()), onBack = { nav.popBackStack() })
+                }
+                composable(Routes.FOLDER, keyArg) { entry ->
+                    DetailScreen(container, DetailSource.Folder(entry.key()), onBack = { nav.popBackStack() })
+                }
+                composable(Routes.PLAYER) {
+                    NowPlayingScreen(
+                        controller = container.player,
+                        onClose = { nav.popBackStack() },
+                        onOpenQueue = { nav.navigate(Routes.QUEUE) },
+                        onOpenAlbum = { nav.navigate(Routes.album(it)) },
+                        onOpenArtist = { nav.navigate(Routes.artist(it)) },
+                    )
+                }
+                composable(Routes.QUEUE) {
+                    QueueScreen(container.player, onBack = { nav.popBackStack() })
+                }
             }
-            composable(Routes.ALBUM, keyArg) { entry ->
-                DetailScreen(container, DetailSource.Album(entry.key()), onBack = { nav.popBackStack() })
-            }
-            composable(Routes.ARTIST, keyArg) { entry ->
-                DetailScreen(container, DetailSource.Artist(entry.key()), onBack = { nav.popBackStack() })
-            }
-            composable(Routes.FOLDER, keyArg) { entry ->
-                DetailScreen(container, DetailSource.Folder(entry.key()), onBack = { nav.popBackStack() })
+            if (route != Routes.PLAYER && route != Routes.QUEUE) {
+                MiniPlayer(player, container.player) {
+                    nav.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
             }
         }
-        MiniPlayer(player, container.player)
     }
 }
 
@@ -115,7 +159,7 @@ private fun androidx.navigation.NavBackStackEntry.key(): String =
     arguments?.getString("key").orEmpty()
 
 @Composable
-private fun MiniPlayer(state: PlayerState, controller: PlayerController) {
+private fun MiniPlayer(state: PlayerState, controller: PlayerController, onOpen: () -> Unit) {
     val now = state.nowPlaying
     if (now == null) {
         Spacer(Modifier.navigationBarsPadding())
@@ -125,6 +169,7 @@ private fun MiniPlayer(state: PlayerState, controller: PlayerController) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .clickable(onClick = onOpen)
                 .navigationBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
