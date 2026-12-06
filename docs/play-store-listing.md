@@ -1,11 +1,13 @@
 # Nội dung trang Play Store (bản nháp)
 
-> Phần trong [ngoặc vuông] cần bạn quyết định. Tên app và **applicationId** (`dev.musicapp`) không đổi được
-> sau lần phát hành đầu — chốt trước khi tải bản đầu tiên lên.
+> Phần trong [ngoặc vuông] cần bạn quyết định. **applicationId** `io.github.dktuananh.phongnhac` đã chốt —
+> không đổi được sau lần phát hành đầu.
 
 ## Tên app (tối đa 30 ký tự)
 
-[Tên app] — hiện là "Music", quá chung để tìm thấy trên Play Store. Ví dụ: "[Tên] – Nghe nhạc offline".
+Phòng Nhạc – Nghe nhạc offline
+
+(Tên hiển thị dưới icon trên máy: "Phòng nhạc". Phần "– Nghe nhạc offline" giúp tìm thấy và tránh nhầm với app phòng thu/karaoke.)
 
 ## Mô tả ngắn (tối đa 80 ký tự)
 
@@ -13,7 +15,7 @@ Nghe nhạc có sẵn trên máy: nhanh, gọn, không quảng cáo, không cầ
 
 ## Mô tả đầy đủ (tối đa 4000 ký tự)
 
-[Tên app] là trình nghe nhạc dành cho nhạc bạn đã có trên máy — không streaming, không tài khoản,
+Phòng nhạc là trình nghe nhạc dành cho nhạc bạn đã có trên máy — không streaming, không tài khoản,
 không quảng cáo, thậm chí không có quyền truy cập Internet.
 
 **Thư viện gọn gàng, kể cả với hàng chục nghìn bài**

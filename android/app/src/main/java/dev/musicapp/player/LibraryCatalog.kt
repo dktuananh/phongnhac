@@ -65,7 +65,7 @@ class LibraryCatalog(private val library: LibraryRepository) : MediaCatalog {
         val id = item.mediaId
         if (id == SHUFFLE_ALL) return shuffleAll()
         if (id.isEmpty() || id == MediaItem.DEFAULT_MEDIA_ID) {
-            // Lệnh giọng nói: "Phát <tên bài> trên Music".
+            // Lệnh giọng nói: "Phát <tên bài> trên Phòng nhạc".
             val query = item.requestMetadata.searchQuery?.trim().orEmpty()
             if (query.isEmpty()) return shuffleAll()
             val found = library.searchAll(query, limit = 50).tracks

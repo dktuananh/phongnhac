@@ -1,6 +1,6 @@
 # Music App — hướng dẫn cho Claude
 
-App nghe nhạc **offline**: chỉ quét và phát file nhạc có sẵn trên máy. Không streaming, không server,
+App nghe nhạc **offline** "Phòng nhạc" (`io.github.dktuananh.phongnhac`): chỉ quét và phát file nhạc có sẵn trên máy. Không streaming, không server,
 không tải nhạc. Ưu tiên Android; iOS có thể làm sau và sẽ dùng lại lõi Rust. Một người phát triển cùng Claude.
 Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI viết tiếng Việt.
 
@@ -21,7 +21,7 @@ Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI 
   - `player/LibraryQueueStore`: cài `QueueStore` + `PlayHistory` bằng lõi Rust; `MusicApp` cài `PlaybackHost` để service lấy nó.
   - `player/LibraryCatalog`: cây duyệt cho Android Auto (`MediaCatalog`): gốc 4 tab Playlist/Album/Nghệ sĩ/Bài hát.
     Mã mục bài = `"<mã danh sách>|<id bài>"` → chọn bài phát cả danh sách từ bài đó; hàng đợi vẫn dùng id bài.
-    `data/ArtworkProvider` (`content://dev.musicapp.artwork/<đường dẫn>`, exported, chỉ đọc, chỉ ảnh trong
+    `data/ArtworkProvider` (`content://io.github.dktuananh.phongnhac.artwork/<đường dẫn>`, exported, chỉ đọc, chỉ ảnh trong
     `filesDir/artwork` hoặc cover.jpg/folder.jpg…) để Auto đọc ảnh bìa.
   - `AppShortcuts`: phím tắt "Phát ngẫu nhiên"/"Tiếp tục phát" (`res/xml/shortcuts.xml`, xử lý trong `MainActivity`).
   - `ui/`: `MusicAppRoot` (quyền, NavHost, `LocalTrackActions` cho menu ⋮ của bài), `player/MiniPlayer`
@@ -164,7 +164,8 @@ $env:ANDROID_SERIAL = 'emulator-5554'
 - Giai đoạn 7 (đang làm, nhánh `phase-7-release`): ký release qua keystore.properties, gỡ `ACCESS_NETWORK_STATE`,
   Baseline Profile, CI (chưa chạy — repo chưa có remote), sao lưu bỏ ảnh bìa + tự trích lại, bản nháp
   `docs/privacy-policy.md` + `docs/play-store-listing.md`. Đo khởi động trên emulator không thấy khác biệt
-  (TTID ~410 ms, TTFD ~930 ms cả hai) — cần đo trên máy thật. Chưa chốt: tên app, applicationId, keystore, nơi đăng chính sách.
+  (TTID ~410 ms, TTFD ~930 ms cả hai) — cần đo trên máy thật. Tên app: "Phòng nhạc" (Play Store: "Phòng Nhạc – Nghe nhạc offline"),
+  applicationId `io.github.dktuananh.phongnhac` (namespace/package Kotlin vẫn `dev.musicapp`). Chưa chốt: keystore, nơi đăng chính sách.
 - Còn nợ: chưa đo độ mượt cuộn trên máy thật với thư viện lớn
   (emulator không đo jank đáng tin).
   Khi đang xáo trộn: "Phát tiếp theo" không chắc phát ngay sau (thứ tự xáo trộn của ExoPlayer), kéo thả bị tắt,

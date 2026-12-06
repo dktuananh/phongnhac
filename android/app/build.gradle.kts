@@ -19,7 +19,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "dev.musicapp"
+        applicationId = "io.github.dktuananh.phongnhac"
         minSdk = 26
         targetSdk = 37
         versionCode = 1

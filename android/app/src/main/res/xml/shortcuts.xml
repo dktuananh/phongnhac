@@ -10,7 +10,7 @@
         <intent
             android:action="dev.musicapp.action.SHUFFLE_ALL"
             android:targetClass="dev.musicapp.MainActivity"
-            android:targetPackage="dev.musicapp" />
+            android:targetPackage="io.github.dktuananh.phongnhac" />
     </shortcut>
     <shortcut
         android:enabled="true"
@@ -21,6 +21,6 @@
         <intent
             android:action="dev.musicapp.action.RESUME"
             android:targetClass="dev.musicapp.MainActivity"
-            android:targetPackage="dev.musicapp" />
+            android:targetPackage="io.github.dktuananh.phongnhac" />
     </shortcut>
 </shortcuts>

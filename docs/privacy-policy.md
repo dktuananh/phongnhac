@@ -2,7 +2,7 @@
 
 *Cập nhật: [ngày phát hành]*
 
-**[Tên app]** là trình phát nhạc offline: chỉ phát các file nhạc đã có sẵn trên thiết bị của bạn.
+**Phòng nhạc** là trình phát nhạc offline: chỉ phát các file nhạc đã có sẵn trên thiết bị của bạn.
 
 ## Tóm tắt
 
@@ -47,7 +47,7 @@ App không thu thập dữ liệu của bất kỳ ai, kể cả trẻ em.
 
 *Last updated: [release date]*
 
-**[App name]** is an offline music player that only plays audio files already stored on your device.
+**Phòng nhạc** is an offline music player that only plays audio files already stored on your device.
 
 - The app **does not collect, transmit or share** any of your data. It has **no Internet permission**,
   no ads, no analytics and no crash reporting.

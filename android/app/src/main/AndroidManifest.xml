@@ -37,7 +37,7 @@
         <!-- Ảnh bìa cho Android Auto (chỉ đọc, chỉ file ảnh bìa — xem ArtworkProvider). -->
         <provider
             android:name=".data.ArtworkProvider"
-            android:authorities="dev.musicapp.artwork"
+            android:authorities="${applicationId}.artwork"
             android:exported="true" />
     </application>
 </manifest>

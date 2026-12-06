@@ -5,7 +5,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.Until
 
-const val PACKAGE = "dev.musicapp"
+const val PACKAGE = "io.github.dktuananh.phongnhac"
 
 /** Thiết bị cần có thư viện nhạc; cấp quyền trước để không vướng màn xin quyền. */
 fun MacrobenchmarkScope.grantPermissions() {
