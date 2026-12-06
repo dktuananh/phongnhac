@@ -70,5 +70,9 @@ Không thu thập dữ liệu. Không quảng cáo. Không cần mạng. Mọi t
 
 ## Chính sách quyền riêng tư
 
-Nội dung: `docs/privacy-policy.md`. Play Store cần **một URL công khai** — ví dụ GitHub Pages của repo,
-hoặc một trang web bất kỳ bạn quản lý.
+URL: https://dktuananh.github.io/phongnhac/privacy-policy (GitHub Pages, dựng từ `docs/` trên nhánh main —
+sửa `docs/privacy-policy.md` rồi merge vào main là trang tự cập nhật).
+
+## Liên hệ (email nhà phát triển trên Play Store)
+
+dk.tuananh@gmail.com

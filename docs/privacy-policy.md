@@ -1,6 +1,6 @@
 # Chính sách quyền riêng tư
 
-*Cập nhật: [ngày phát hành]*
+*Cập nhật: 6/12/2026*
 
 **Phòng nhạc** là trình phát nhạc offline: chỉ phát các file nhạc đã có sẵn trên thiết bị của bạn.
 
@@ -39,13 +39,13 @@ App không thu thập dữ liệu của bất kỳ ai, kể cả trẻ em.
 
 ## Liên hệ
 
-[email liên hệ]
+Email: dk.tuananh@gmail.com — mã nguồn và góp ý: https://github.com/dktuananh/phongnhac
 
 ---
 
 # Privacy Policy (English)
 
-*Last updated: [release date]*
+*Last updated: December 6, 2026*
 
 **Phòng nhạc** is an offline music player that only plays audio files already stored on your device.
 
@@ -61,4 +61,4 @@ App không thu thập dữ liệu của bất kỳ ai, kể cả trẻ em.
 - When you connect Android Auto or another media controller on your device, the app provides your music list
   and cover art to it for display; this stays on your device or car display.
 
-Contact: [contact email]
+Contact: dk.tuananh@gmail.com — source code and feedback: https://github.com/dktuananh/phongnhac
