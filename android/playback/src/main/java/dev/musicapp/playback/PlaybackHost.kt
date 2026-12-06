@@ -1,5 +1,7 @@
 package dev.musicapp.playback
 
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.MediaItem
 import androidx.media3.session.MediaSession
 
@@ -53,6 +55,7 @@ interface MediaCatalog {
      * Hàng đợi để phát khi trình duyệt chọn [item]: bài trong một danh sách → cả danh sách, bắt đầu từ bài đó;
      * item chỉ có `requestMetadata.searchQuery` (lệnh giọng nói) → kết quả tìm, query rỗng → phát ngẫu nhiên tất cả.
      */
+    @OptIn(UnstableApi::class) // MediaItemsWithStartPosition
     suspend fun resolve(item: MediaItem): MediaSession.MediaItemsWithStartPosition?
 
     companion object {

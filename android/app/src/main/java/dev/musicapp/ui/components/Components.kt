@@ -23,6 +23,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -154,10 +155,11 @@ fun TrackRow(
 @Composable
 private fun TrackMenu(track: Track, actions: TrackActions, extras: List<MenuExtra>) {
     var open by remember { mutableStateOf(false) }
+    val favoriteIds by actions.favoriteIds.collectAsState()
     Box {
         IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, "Tuỳ chọn") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            val favorite = track.id in actions.favoriteIds.value
+            val favorite = track.id in favoriteIds
             val items = listOf(
                 MenuExtra("Phát tiếp theo") { actions.playNext(track) },
                 MenuExtra("Thêm vào hàng đợi") { actions.addToQueue(track) },

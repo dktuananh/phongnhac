@@ -14,6 +14,9 @@ Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI 
     tự quét lại (debounce 1,5 s). UI quan sát `version` và truy vấn lại khi nó tăng — `version` chỉ tăng khi
     sync thật sự đổi gì (thư viện lớn: mỗi lần tải lại ~100 ms). Log `Library` (logcat): thời gian sync, truy vấn ≥ 16 ms.
     Playlist/yêu thích/lịch sử đổi → `collectionsVersion` tăng (không đụng `version`); `favoriteIds` là StateFlow.
+  - `data/FolderCovers`: Android 13+ chỉ có quyền đọc file âm thanh → cover.jpg/folder.jpg thấy được nhưng không mở được
+    (EACCES). Sau mỗi sync: ảnh ngoài không đọc được → `loadThumbnail` của bài (MediaStore đọc bằng quyền của nó)
+    → `filesDir/artwork/folder-<sha1>.jpg` → `replace_artwork`. Không xin quyền ảnh (chính sách Play).
   - `data/M3uFiles`: đọc/ghi `.m3u` qua SAF (UTF-8, fallback Windows-1252; suy ra thư mục chứa file với bộ nhớ trong).
   - `player/PlayerController`: bọc `MediaController`; `PlayerState` (hàng đợi theo thứ tự phát, xáo trộn/lặp,
     hẹn giờ đọc từ session extras), thao tác hàng đợi. `Track.toMediaItem()`: `mediaId` = id bài trong DB,
@@ -53,6 +56,8 @@ Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI 
 - `android/core-rust` — module Android chứa `.so` và binding Kotlin sinh tự động (package `dev.musicapp.core`).
 - `rust/musiccore` — lõi thư viện:
   - `sync.rs`: so `(path, size, mtime)` với DB, chỉ đọc tag file mới/đổi (song song, rayon), xoá file mất.
+    Danh sách MediaStore rỗng mà DB có bài → KHÔNG xoá gì (MediaStore chưa sẵn sàng/thẻ nhớ chưa gắn);
+    cursor null → Kotlin báo lỗi thay vì danh sách rỗng.
     File đọc tag lỗi vẫn được thêm bằng dữ liệu MediaStore.
   - `artwork.rs`: ảnh nhúng lưu một lần theo hash nội dung (`filesDir/artwork`), fallback cover.jpg/folder.jpg.
     Sau sync có xoá/cập nhật thì `prune` xoá ảnh không còn bài nào dùng.
@@ -133,7 +138,8 @@ $env:ANDROID_SERIAL = 'emulator-5554'
   ký bằng key debug kèm cảnh báo — bản đó KHÔNG đưa lên Play Store.
 - Quyền: app không có `INTERNET`; `ACCESS_NETWORK_STATE` của ExoPlayer bị gỡ bằng `tools:node="remove"`.
   Thêm quyền mới → cập nhật `docs/privacy-policy.md` và mục An toàn dữ liệu trong `docs/play-store-listing.md`.
-- CI: `.github/workflows/ci.yml` (Windows runner, dùng nguyên `build-rust.ps1`): test + clippy Rust, build app, unit test.
+- CI: `.github/workflows/ci.yml` (Windows runner, dùng nguyên `build-rust.ps1`): test + clippy Rust, build app, unit test,
+  lint (lỗi lint làm hỏng CI — vd. `ContentProvider.requireContext()` chỉ có từ API 30 từng gây crash Android 8–10).
 - minSdk 26, compileSdk 37.2 (`release(37) { minorApiLevel = 2 }`), targetSdk 37, bytecode JVM 17.
 - AGP 9 có Kotlin tích hợp: KHÔNG thêm plugin `org.jetbrains.kotlin.android`. Nguồn Kotlin thêm qua `kotlin.directories`.
 - Không đặt tên type Rust trùng tên class JNA (vd `Library`, `Pointer`, `Structure`) — binding sẽ lỗi.

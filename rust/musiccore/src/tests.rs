@@ -394,6 +394,65 @@ fn missing_artwork_is_extracted_again() {
     assert_eq!((r.updated, r.unchanged), (0, 2));
 }
 
+#[test]
+fn empty_mediastore_result_removes_nothing() {
+    // MediaStore chưa sẵn sàng / thẻ nhớ chưa gắn → danh sách rỗng: không được xoá sạch thư viện.
+    let dir = TestDir::new("empty-scan");
+    let lib = dir.library();
+    let a = dir.path("Music/A/a.wav");
+    let b = dir.path("Music/A/b.wav");
+    write_song(&a, &Song { title: "A", artist: "X", album: Some("A"), track: 1, picture: Some(b"art") });
+    write_song(&b, &Song { title: "B", artist: "X", album: Some("A"), track: 2, picture: None });
+    lib.sync_impl(vec![entry(1, &a, 1), entry(2, &b, 1)], &dir.art_dir(), None).unwrap();
+    let ids: Vec<i64> = lib.tracks(TrackSort::Title).unwrap().iter().map(|t| t.id).collect();
+
+    let r = lib.sync_impl(vec![], &dir.art_dir(), None).unwrap();
+    assert_eq!(r.removed, 0);
+    let after = lib.tracks(TrackSort::Title).unwrap();
+    assert_eq!(after.iter().map(|t| t.id).collect::<Vec<_>>(), ids, "giữ nguyên bài và id");
+    assert!(std::fs::metadata(after[0].artwork.as_ref().unwrap()).is_ok(), "ảnh bìa không bị dọn");
+
+    // Danh sách không rỗng thì vẫn xoá bài mất như thường.
+    let r = lib.sync_impl(vec![entry(1, &a, 1)], &dir.art_dir(), None).unwrap();
+    assert_eq!(r.removed, 1);
+}
+
+#[test]
+fn external_covers_can_be_replaced() {
+    let dir = TestDir::new("external-covers");
+    let lib = dir.library();
+    let a = dir.path("Music/Al/a.wav");
+    let b = dir.path("Music/Al/b.wav");
+    let c = dir.path("Music/Emb/c.wav");
+    write_song(&a, &Song { title: "A", artist: "X", album: Some("Al"), track: 1, picture: None });
+    write_song(&b, &Song { title: "B", artist: "X", album: Some("Al"), track: 2, picture: None });
+    write_song(&c, &Song { title: "C", artist: "Y", album: Some("Emb"), track: 1, picture: Some(b"emb") });
+    let cover = dir.path("Music/Al/folder.jpg");
+    std::fs::write(&cover, b"jpg").unwrap();
+    lib.sync_impl(vec![entry(10, &a, 1), entry(11, &b, 1), entry(12, &c, 1)], &dir.art_dir(), None)
+        .unwrap();
+
+    let art_dir = dir.art_dir().to_string_lossy().into_owned();
+    let covers = lib.external_covers(art_dir.clone()).unwrap();
+    assert_eq!(covers.len(), 1, "ảnh nhúng (trong art_dir) không tính; mỗi ảnh ngoài một lần");
+    assert_eq!(Path::new(&covers[0].path), cover.as_path());
+    assert_eq!(covers[0].media_id, 10);
+
+    let copy = dir.art_dir().join("folder-copy.jpg");
+    std::fs::write(&copy, b"jpg").unwrap();
+    let copy = copy.to_string_lossy().into_owned();
+    assert_eq!(lib.replace_artwork(covers[0].path.clone(), Some(copy.clone())).unwrap(), 2);
+    assert!(lib.external_covers(art_dir).unwrap().is_empty());
+    let tracks = lib.tracks(TrackSort::Title).unwrap();
+    assert_eq!(tracks[0].artwork.as_deref(), Some(copy.as_str()));
+
+    // Sync sau (không đổi gì) giữ ảnh đã chuyển, và không dọn nó đi.
+    let r = lib.sync_impl(vec![entry(10, &a, 1), entry(11, &b, 1), entry(12, &c, 1)], &dir.art_dir(), None)
+        .unwrap();
+    assert_eq!(r.unchanged, 3);
+    assert_eq!(lib.tracks(TrackSort::Title).unwrap()[1].artwork.as_deref(), Some(copy.as_str()));
+}
+
 /// Thư viện nhỏ 4 bài để thử playlist/yêu thích/lịch sử. Trả về (thư mục, thư viện, id theo tên bài).
 fn small_library(name: &str) -> (TestDir, Arc<MusicLibrary>, std::collections::HashMap<String, i64>) {
     let dir = TestDir::new(name);

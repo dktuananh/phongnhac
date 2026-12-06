@@ -111,7 +111,14 @@ impl MusicLibrary {
                 None => to_parse.push((e, true)),
             }
         }
-        let removed: Vec<&String> = existing.keys().filter(|p| !seen.contains(*p)).collect();
+        // MediaStore trả về rỗng trong khi thư viện đang có bài: gần như chắc là MediaStore chưa sẵn sàng
+        // (khởi động máy, đang quét lại, thẻ nhớ chưa gắn) chứ không phải người dùng xoá hết nhạc.
+        // Không xoá gì — xoá nhầm thì mất id bài (hàng đợi đã lưu) và phải trích lại toàn bộ ảnh bìa.
+        let removed: Vec<&String> = if seen.is_empty() {
+            Vec::new()
+        } else {
+            existing.keys().filter(|p| !seen.contains(*p)).collect()
+        };
         report.total = seen.len() as u32;
         report.media_id_changed = id_only.len() as u32;
 
@@ -216,8 +223,33 @@ impl MusicLibrary {
     }
 }
 
+/// Ảnh bìa nằm ngoài thư mục ảnh của app (cover.jpg… cạnh file nhạc) và một bài dùng nó.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ExternalCover {
+    pub path: String,
+    /// `media_id` MediaStore của một bài dùng ảnh này (để xin MediaStore ảnh thu nhỏ của bài).
+    pub media_id: i64,
+}
+
 #[uniffi::export]
 impl MusicLibrary {
+    /// Các ảnh bìa nằm ngoài `art_dir`, mỗi ảnh một lần. Android 13+ chỉ có quyền đọc file âm thanh,
+    /// nên app thấy cover.jpg nhưng không mở được: Kotlin nhờ MediaStore tạo ảnh rồi [Self::replace_artwork].
+    pub fn external_covers(&self, art_dir: String) -> Result<Vec<ExternalCover>, CoreError> {
+        let art_dir = Path::new(&art_dir);
+        let conn = self.conn();
+        let mut stmt =
+            conn.prepare("SELECT artwork, MIN(media_id) FROM tracks WHERE artwork IS NOT NULL GROUP BY artwork")?;
+        let rows = stmt.query_map([], |r| Ok(ExternalCover { path: r.get(0)?, media_id: r.get(1)? }))?;
+        Ok(rows.filter_map(Result::ok).filter(|c| !Path::new(&c.path).starts_with(art_dir)).collect())
+    }
+
+    /// Đổi ảnh bìa `old` thành `new` (None = không có ảnh) cho mọi bài đang dùng nó. Trả về số bài đổi.
+    pub fn replace_artwork(&self, old: String, new: Option<String>) -> Result<u32, CoreError> {
+        let n = self.conn().execute("UPDATE tracks SET artwork = ?2 WHERE artwork = ?1", params![old, new])?;
+        Ok(n as u32)
+    }
+
     /// Đồng bộ với danh sách file hiện có. `art_dir`: thư mục lưu ảnh bìa trích ra.
     pub fn sync(
         &self,

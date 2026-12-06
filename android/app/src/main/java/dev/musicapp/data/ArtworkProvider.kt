@@ -27,7 +27,9 @@ class ArtworkProvider : ContentProvider() {
         if (path.isNullOrEmpty()) return null
         val file = File(path).canonicalFile
         if (!file.isFile) return null
-        val artDir = File(requireContext().filesDir, "artwork").canonicalFile
+        // Không dùng requireContext(): chỉ có từ API 30 (minSdk 26) — crash NoSuchMethodError trên Android 8–10.
+        val ctx = context ?: return null
+        val artDir = File(ctx.filesDir, "artwork").canonicalFile
         val inArtDir = file.parentFile == artDir
         val isFolderCover = file.name.lowercase() in FOLDER_COVERS
         return file.takeIf { inArtDir || isFolderCover }

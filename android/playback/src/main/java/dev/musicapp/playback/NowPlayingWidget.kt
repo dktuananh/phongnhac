@@ -12,6 +12,8 @@ import android.net.Uri
 import android.util.Log
 import android.view.KeyEvent
 import android.widget.RemoteViews
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaButtonReceiver
 
 /** Nội dung widget; [MusicService] lưu lại để vẽ lại sau khi khởi động máy/đổi launcher. */
@@ -100,6 +102,7 @@ class NowPlayingWidget : AppWidgetProvider() {
          * ▶/⏸ qua [MediaButtonReceiver]: khởi động được service khi nó chưa chạy (tiếp tục hàng đợi đã lưu).
          * Receiver này bỏ qua mọi phím khác ▶, nên ⏮/⏭ dùng [serviceKeyIntent].
          */
+        @OptIn(UnstableApi::class) // MediaButtonReceiver
         private fun playPauseIntent(context: Context): PendingIntent {
             val intent = Intent(Intent.ACTION_MEDIA_BUTTON)
                 .setComponent(ComponentName(context, MediaButtonReceiver::class.java))
