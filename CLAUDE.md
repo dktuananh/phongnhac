@@ -161,8 +161,8 @@ $env:ANDROID_SERIAL = 'emulator-5554'
 - Giai đoạn 6 (xong): mini player có thanh tiến trình + nhấn giữ kéo để tua, icon app
   thích ứng (lớp monochrome cho icon theo chủ đề), phím tắt, widget, Android Auto. Auto mới kiểm bằng `AutoBrowseTest`
   (MediaBrowser hệ thống trên emulator), chưa thử trên xe/DHU. File `--tiny` (1 kHz) không phát được trên emulator API 37.
-- Giai đoạn 7 (đang làm, nhánh `phase-7-release`): ký release qua keystore.properties, gỡ `ACCESS_NETWORK_STATE`,
-  Baseline Profile, CI (chưa chạy lần nào; workflow chỉ có trên nhánh này cho tới khi merge vào main), repo public github.com/dktuananh/phongnhac, sao lưu bỏ ảnh bìa + tự trích lại, bản nháp
+- Giai đoạn 7 (đang làm; phần 1 đã merge vào main): ký release qua keystore.properties, gỡ `ACCESS_NETWORK_STATE`,
+  Baseline Profile, CI (chạy được, ~8 phút), repo public github.com/dktuananh/phongnhac, sao lưu bỏ ảnh bìa + tự trích lại, bản nháp
   `docs/privacy-policy.md` + `docs/play-store-listing.md`. Đo khởi động trên emulator không thấy khác biệt
   (TTID ~410 ms, TTFD ~930 ms cả hai) — cần đo trên máy thật. Tên app: "Phòng nhạc" (Play Store: "Phòng Nhạc – Nghe nhạc offline"),
   applicationId `io.github.dktuananh.phongnhac` (namespace/package Kotlin vẫn `dev.musicapp`). Upload key: `../keys/phongnhac-upload.jks`
