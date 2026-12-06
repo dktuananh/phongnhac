@@ -17,6 +17,8 @@ Người dùng giao tiếp bằng tiếng Việt; chuỗi hiển thị trên UI 
   - `data/FolderCovers`: Android 13+ chỉ có quyền đọc file âm thanh → cover.jpg/folder.jpg thấy được nhưng không mở được
     (EACCES). Sau mỗi sync: ảnh ngoài không đọc được → `loadThumbnail` của bài (MediaStore đọc bằng quyền của nó)
     → `filesDir/artwork/folder-<sha1>.jpg` → `replace_artwork`. Không xin quyền ảnh (chính sách Play).
+    Hạn chế: MediaStore trên Galaxy S24 FE (Android 17) chỉ nhận ảnh tên chứa "albumart" (cover.jpg/folder.jpg →
+    "No album art found"; emulator thì nhận) → bài mất ảnh thư mục. Cách đầy đủ: SAF (người dùng cấp quyền thư mục nhạc).
   - `data/M3uFiles`: đọc/ghi `.m3u` qua SAF (UTF-8, fallback Windows-1252; suy ra thư mục chứa file với bộ nhớ trong).
   - `player/PlayerController`: bọc `MediaController`; `PlayerState` (hàng đợi theo thứ tự phát, xáo trộn/lặp,
     hẹn giờ đọc từ session extras), thao tác hàng đợi. `Track.toMediaItem()`: `mediaId` = id bài trong DB,

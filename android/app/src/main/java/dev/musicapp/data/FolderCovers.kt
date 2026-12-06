@@ -25,7 +25,8 @@ internal object FolderCovers {
 
     /** Chuyển mọi ảnh bìa ngoài không đọc được. Trả về số bài đã đổi ảnh. Chạy trên luồng nền. */
     fun convertUnreadable(context: Context, library: MusicLibrary, artDir: File): Int {
-        var changed = 0
+        var converted = 0
+        var dropped = 0
         for (cover in library.externalCovers(artDir.path)) {
             if (isReadable(cover.path)) continue
             val copy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -34,10 +35,15 @@ internal object FolderCovers {
                 null // Android 9 trở xuống: READ_EXTERNAL_STORAGE đọc được ảnh, không tới đây.
             }
             // Không lấy được ảnh: bỏ ảnh (null) để UI không thử mở file mãi.
-            changed += library.replaceArtwork(cover.path, copy?.path).toInt()
+            // Lưu ý: MediaStore trên vài máy (Galaxy S24 FE, Android 17) chỉ nhận ảnh tên chứa "albumart",
+            // còn emulator nhận cả cover.jpg/folder.jpg.
+            val n = library.replaceArtwork(cover.path, copy?.path).toInt()
+            if (copy != null) converted += n else dropped += n
         }
-        if (changed > 0) Log.i(TAG, "Đã chuyển ảnh bìa thư mục cho $changed bài")
-        return changed
+        if (converted + dropped > 0) {
+            Log.i(TAG, "Ảnh bìa thư mục: chuyển được cho $converted bài, không lấy được cho $dropped bài")
+        }
+        return converted + dropped
     }
 
     private fun isReadable(path: String): Boolean =
