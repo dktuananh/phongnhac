@@ -100,7 +100,7 @@ class AutoBrowseTest {
         assertTrue(results.all { it.mediaMetadata.isPlayable == true })
         assertTrue("Tìm \"$anyTitle\" không ra", results.isNotEmpty())
 
-        // "Phát nhạc trên Music" (query rỗng) → phát ngẫu nhiên cả thư viện.
+        // "Phát nhạc trên Phòng nhạc" (query rỗng) → phát ngẫu nhiên cả thư viện.
         val controller = controller()
         awaitMetadata(controller, null) { controller.transportControls.playFromSearch("", Bundle.EMPTY) }
         assertTrue(media3QueueSize() > 1)

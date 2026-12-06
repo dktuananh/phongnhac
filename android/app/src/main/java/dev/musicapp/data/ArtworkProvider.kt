@@ -9,7 +9,7 @@ import java.io.File
 import java.io.FileNotFoundException
 
 /**
- * Cho tiến trình khác (Android Auto, launcher) đọc ảnh bìa: `content://dev.musicapp.artwork/<đường dẫn>`.
+ * Cho tiến trình khác (Android Auto, launcher) đọc ảnh bìa: `content://io.github.dktuananh.phongnhac.artwork/<đường dẫn>`.
  * Chỉ đọc, và chỉ hai loại file: ảnh trong `filesDir/artwork` (ảnh nhúng đã tách, xem artwork.rs)
  * và ảnh bìa cạnh file nhạc có tên chuẩn (cover.jpg, folder.jpg… — danh sách khớp `FOLDER_COVERS` trong artwork.rs).
  */
@@ -47,7 +47,7 @@ class ArtworkProvider : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
 
     companion object {
-        const val AUTHORITY = "dev.musicapp.artwork"
+        const val AUTHORITY = "io.github.dktuananh.phongnhac.artwork"
 
         private val FOLDER_COVERS = setOf("cover.jpg", "folder.jpg", "front.jpg", "albumart.jpg", "cover.png", "folder.png")
 

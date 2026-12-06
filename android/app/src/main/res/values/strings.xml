@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Music</string>
+    <string name="app_name">Phòng nhạc</string>
     <string name="shortcut_shuffle_short">Phát ngẫu nhiên</string>
     <string name="shortcut_shuffle_long">Phát ngẫu nhiên tất cả bài</string>
     <string name="shortcut_resume_short">Tiếp tục phát</string>
