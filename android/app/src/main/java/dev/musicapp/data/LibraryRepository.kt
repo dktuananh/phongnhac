@@ -2,6 +2,7 @@ package dev.musicapp.data
 
 import android.content.Context
 import android.database.ContentObserver
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -127,7 +128,7 @@ class LibraryRepository(
                         val report = lib.sync(entries, artDir.path, progressListener)
                         Log.i(TAG, "sync: mediastore=${t1 - t0}ms $report")
                         // cover.jpg mà Android 13+ không cho mở → nhờ MediaStore tạo bản đọc được.
-                        report to FolderCovers.convertUnreadable(context, lib, artDir)
+                        report to FolderCovers.convertUnreadable(context, lib, artDir, settings.coverTrees.value)
                     }
                     _scanState.value = ScanState.Finished(report)
                     changed = coversChanged > 0 ||
@@ -147,6 +148,26 @@ class LibraryRepository(
         } finally {
             syncLock.unlock()
         }
+    }
+
+    /**
+     * Người dùng chọn thư mục nhạc (SAF) để app đọc được cover.jpg/folder.jpg trong đó: giữ quyền,
+     * đánh dấu đọc lại các bài chưa có ảnh trong thư mục, rồi quét lại. Trả về false nếu thư mục không hợp lệ
+     * (không phải bộ nhớ máy/thẻ nhớ).
+     */
+    suspend fun grantCoverFolder(tree: Uri): Boolean {
+        val path = SafFolders.pathOf(tree) ?: return false
+        SafFolders.takePermission(context, tree)
+        settings.addCoverTree(tree.toString())
+        val marked = query { rereadArtless(path) }
+        Log.i(TAG, "Cấp quyền ảnh bìa: $path, đọc lại $marked bài chưa có ảnh")
+        runSync()
+        return true
+    }
+
+    fun revokeCoverFolder(tree: Uri) {
+        SafFolders.releasePermission(context, tree)
+        settings.removeCoverTree(tree.toString())
     }
 
     private suspend fun refreshFavorites() {

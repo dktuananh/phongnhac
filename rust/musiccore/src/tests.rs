@@ -453,6 +453,37 @@ fn external_covers_can_be_replaced() {
     assert_eq!(lib.tracks(TrackSort::Title).unwrap()[1].artwork.as_deref(), Some(copy.as_str()));
 }
 
+#[test]
+fn reread_artless_finds_new_folder_cover() {
+    // Người dùng cấp quyền thư mục (SAF) sau khi bài đã mất ảnh (MediaStore không tạo được ảnh → artwork NULL).
+    let dir = TestDir::new("reread-artless");
+    let lib = dir.library();
+    let a = dir.path("Music/Al/a.wav");
+    let sub = dir.path("Music/Al/CD2/b.wav");
+    let other = dir.path("Music/Al2/c.wav"); // cùng tiền tố chuỗi "Music/Al" nhưng là thư mục khác
+    for (p, t) in [(&a, "A"), (&sub, "B"), (&other, "C")] {
+        write_song(p, &Song { title: t, artist: "X", album: Some(t), track: 1, picture: None });
+    }
+    let entries = vec![entry(1, &a, 1), entry(2, &sub, 1), entry(3, &other, 1)];
+    lib.sync_impl(entries.clone(), &dir.art_dir(), None).unwrap();
+    assert!(lib.tracks(TrackSort::Title).unwrap().iter().all(|t| t.artwork.is_none()));
+
+    for d in ["Music/Al", "Music/Al/CD2", "Music/Al2"] {
+        std::fs::write(dir.path(&format!("{d}/cover.jpg")), b"jpg").unwrap();
+    }
+    let folder = dir.path("Music/Al").to_string_lossy().into_owned();
+    assert_eq!(lib.reread_artless(folder + "/").unwrap(), 2, "thư mục và thư mục con, không gồm Al2");
+    let id_a = lib.tracks(TrackSort::Title).unwrap()[0].id;
+
+    let r = lib.sync_impl(entries, &dir.art_dir(), None).unwrap();
+    assert_eq!((r.updated, r.unchanged), (2, 1));
+    let tracks = lib.tracks(TrackSort::Title).unwrap();
+    assert_eq!(tracks[0].id, id_a, "giữ id bài");
+    assert!(tracks[0].artwork.as_deref().unwrap().ends_with("cover.jpg"));
+    assert!(tracks[1].artwork.is_some());
+    assert!(tracks[2].artwork.is_none(), "Al2 không được đọc lại");
+}
+
 /// Thư viện nhỏ 4 bài để thử playlist/yêu thích/lịch sử. Trả về (thư mục, thư viện, id theo tên bài).
 fn small_library(name: &str) -> (TestDir, Arc<MusicLibrary>, std::collections::HashMap<String, i64>) {
     let dir = TestDir::new(name);

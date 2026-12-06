@@ -28,6 +28,18 @@ class LibrarySettings(context: Context) {
     private val _scan = MutableStateFlow(load())
     val scan: StateFlow<ScanSettings> = _scan.asStateFlow()
 
+    /** Thư mục đã cấp quyền đọc qua SAF để lấy ảnh bìa cover.jpg/folder.jpg (URI cây thư mục). */
+    private val _coverTrees = MutableStateFlow(prefs.getStringSet(KEY_COVER_TREES, emptySet())!!.toSet())
+    val coverTrees: StateFlow<Set<String>> = _coverTrees.asStateFlow()
+
+    fun addCoverTree(uri: String) = updateCoverTrees(_coverTrees.value + uri)
+    fun removeCoverTree(uri: String) = updateCoverTrees(_coverTrees.value - uri)
+
+    private fun updateCoverTrees(next: Set<String>) {
+        prefs.edit { putStringSet(KEY_COVER_TREES, next) }
+        _coverTrees.value = next
+    }
+
     fun setMinDuration(seconds: Int) = update { it.copy(minDurationSec = seconds) }
     fun excludeFolder(path: String) = update { it.copy(excludedFolders = it.excludedFolders + path) }
     fun includeFolder(path: String) = update { it.copy(excludedFolders = it.excludedFolders - path) }
@@ -50,5 +62,6 @@ class LibrarySettings(context: Context) {
     private companion object {
         const val KEY_MIN_DURATION = "min_duration_sec"
         const val KEY_EXCLUDED = "excluded_folders"
+        const val KEY_COVER_TREES = "cover_trees"
     }
 }

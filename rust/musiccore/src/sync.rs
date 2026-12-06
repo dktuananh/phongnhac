@@ -250,6 +250,18 @@ impl MusicLibrary {
         Ok(n as u32)
     }
 
+    /// Đánh dấu đọc lại tag (giữ id) các bài CHƯA có ảnh bìa trong thư mục `folder` (kể cả thư mục con),
+    /// để lần sync sau tìm lại cover.jpg — dùng sau khi người dùng cấp quyền đọc thư mục (SAF).
+    pub fn reread_artless(&self, folder: String) -> Result<u32, CoreError> {
+        let folder = folder.trim_end_matches('/');
+        let n = self.conn().execute(
+            "UPDATE tracks SET modified_s = -1
+             WHERE artwork IS NULL AND (folder = ?1 OR folder LIKE ?2 ESCAPE '\\')",
+            params![folder, format!("{}/%", crate::db::escape_like(folder))],
+        )?;
+        Ok(n as u32)
+    }
+
     /// Đồng bộ với danh sách file hiện có. `art_dir`: thư mục lưu ảnh bìa trích ra.
     pub fn sync(
         &self,

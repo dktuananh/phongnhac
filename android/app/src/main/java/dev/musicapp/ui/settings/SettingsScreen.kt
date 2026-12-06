@@ -1,5 +1,9 @@
 package dev.musicapp.ui.settings
 
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -14,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.ListItem
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -40,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.musicapp.AppContainer
 import dev.musicapp.BuildConfig
 import dev.musicapp.core.coreVersion
+import dev.musicapp.data.SafFolders
 import dev.musicapp.data.ScanSettings
 import dev.musicapp.data.ScanState
 import java.io.File
@@ -98,6 +105,11 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onOpenSound: () 
                         Text("  Quét lại thư viện")
                     }
                 }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                item { SectionTitle("Ảnh bìa trong thư mục") }
+                item { CoverFoldersSection(container) }
             }
 
             item { SectionTitle("Phát nhạc") }
@@ -207,6 +219,52 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onOpenSound: () 
                     modifier = Modifier.padding(16.dp),
                 )
             }
+        }
+    }
+}
+
+/**
+ * Android 13+ chỉ cho app đọc file nhạc, không đọc được ảnh cover.jpg/folder.jpg đặt cạnh nhạc.
+ * Người dùng chọn thư mục nhạc (SAF) một lần để app đọc các ảnh đó.
+ */
+@Composable
+private fun CoverFoldersSection(container: AppContainer) {
+    val context = LocalContext.current
+    val library = container.library
+    val saved by library.settings.coverTrees.collectAsStateWithLifecycle()
+    // Chỉ hiện thư mục còn quyền (cài lại app thì quyền mất, còn cài đặt được khôi phục từ sao lưu).
+    val folders = remember(saved) { SafFolders.granted(context, saved) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree == null) return@rememberLauncherForActivityResult
+        container.appScope.launch {
+            val ok = runCatching { library.grantCoverFolder(tree) }.getOrDefault(false)
+            if (!ok) {
+                Toast.makeText(context, "Hãy chọn thư mục trên bộ nhớ máy hoặc thẻ nhớ", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    Column(Modifier.padding(horizontal = 16.dp)) {
+        Text(
+            "Android chỉ cho app đọc file nhạc. Để hiện ảnh cover.jpg, folder.jpg đặt cạnh nhạc, " +
+                "hãy chọn thư mục chứa nhạc (thường là Music). App chỉ đọc, không sửa gì.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        folders.forEach { tree ->
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Image, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    SafFolders.displayName(tree),
+                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                TextButton(onClick = { library.revokeCoverFolder(tree) }) { Text("Bỏ") }
+            }
+        }
+        OutlinedButton(onClick = { pick.launch(SafFolders.musicFolderHint()) }, modifier = Modifier.padding(top = 8.dp)) {
+            Text(if (folders.isEmpty()) "Chọn thư mục nhạc" else "Thêm thư mục")
         }
     }
 }
