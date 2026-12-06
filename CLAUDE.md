@@ -165,7 +165,9 @@ $env:ANDROID_SERIAL = 'emulator-5554'
   Baseline Profile, CI (chưa chạy lần nào; workflow chỉ có trên nhánh này cho tới khi merge vào main), repo public github.com/dktuananh/phongnhac, sao lưu bỏ ảnh bìa + tự trích lại, bản nháp
   `docs/privacy-policy.md` + `docs/play-store-listing.md`. Đo khởi động trên emulator không thấy khác biệt
   (TTID ~410 ms, TTFD ~930 ms cả hai) — cần đo trên máy thật. Tên app: "Phòng nhạc" (Play Store: "Phòng Nhạc – Nghe nhạc offline"),
-  applicationId `io.github.dktuananh.phongnhac` (namespace/package Kotlin vẫn `dev.musicapp`). Chưa chốt: keystore, nơi đăng chính sách.
+  applicationId `io.github.dktuananh.phongnhac` (namespace/package Kotlin vẫn `dev.musicapp`). Upload key: `../keys/phongnhac-upload.jks`
+  (ngoài repo, bản release đã ký bằng nó). Chính sách: https://dktuananh.github.io/phongnhac/privacy-policy
+  (GitHub Pages từ `docs/` trên main).
 - Còn nợ: chưa đo độ mượt cuộn trên máy thật với thư viện lớn
   (emulator không đo jank đáng tin).
   Khi đang xáo trộn: "Phát tiếp theo" không chắc phát ngay sau (thứ tự xáo trộn của ExoPlayer), kéo thả bị tắt,
