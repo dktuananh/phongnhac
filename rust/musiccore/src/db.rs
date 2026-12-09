@@ -342,7 +342,7 @@ pub struct SearchResults {
     pub artists: Vec<ArtistSummary>,
 }
 
-fn escape_like(s: &str) -> String {
+pub(crate) fn escape_like(s: &str) -> String {
     s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
 }
 

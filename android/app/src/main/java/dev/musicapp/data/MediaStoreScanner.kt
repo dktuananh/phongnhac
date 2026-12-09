@@ -36,9 +36,12 @@ object MediaStoreScanner {
         val selection =
             "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= ?"
         val result = ArrayList<MediaStoreEntry>()
-        context.contentResolver.query(
+        // null = MediaStore không trả lời (đang khởi động/lỗi) — báo lỗi thay vì coi như "không có bài nào",
+        // nếu không sync sẽ xoá sạch thư viện.
+        val cursor = context.contentResolver.query(
             collection, projection, selection, arrayOf(minDurationMs.toString()), null,
-        )?.use { c ->
+        ) ?: throw IllegalStateException("MediaStore không trả về kết quả")
+        cursor.use { c ->
             val id = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
             val data = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
             val size = c.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)

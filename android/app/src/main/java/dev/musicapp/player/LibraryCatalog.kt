@@ -2,8 +2,10 @@ package dev.musicapp.player
 
 import android.os.Bundle
 import android.os.SystemClock
+import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaSession
 import dev.musicapp.core.Track
@@ -21,6 +23,7 @@ import dev.musicapp.ui.components.UNKNOWN_ARTIST
  * "artist:<key>", "tracks", "shuffle_all". Bài trong một danh sách: "<mã danh sách>|<id bài>" —
  * chọn bài sẽ phát cả danh sách bắt đầu từ bài đó. Hàng đợi vẫn dùng `mediaId` = id bài (như trong app).
  */
+@OptIn(UnstableApi::class) // MediaItemsWithStartPosition, MediaConstants
 class LibraryCatalog(private val library: LibraryRepository) : MediaCatalog {
 
     // Media3 tự báo "hỗ trợ tìm kiếm" cho Auto (session có lệnh tìm kiếm).

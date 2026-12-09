@@ -15,6 +15,7 @@
 | Quyền | Để làm gì |
 |---|---|
 | Đọc file âm thanh (`READ_MEDIA_AUDIO`; Android 12 trở xuống: `READ_EXTERNAL_STORAGE`) | Tìm và phát nhạc trên máy, đọc tag (tên bài, nghệ sĩ, ảnh bìa, lời bài). |
+| Thư mục nhạc bạn tự chọn trong Cài đặt (không bắt buộc, Android 13+) | Chỉ đọc ảnh bìa (cover.jpg, folder.jpg) đặt cạnh nhạc trong thư mục đó. Bỏ chọn bất cứ lúc nào trong Cài đặt. |
 | Thông báo (`POST_NOTIFICATIONS`) | Hiện điều khiển phát nhạc trên thanh thông báo và màn hình khoá. |
 | Dịch vụ nền phát media (`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `WAKE_LOCK`) | Tiếp tục phát khi tắt màn hình hoặc chuyển app. |
 
@@ -53,6 +54,8 @@ Email: dk.tuananh@gmail.com — mã nguồn và góp ý: https://github.com/dktu
   no ads, no analytics and no crash reporting.
 - Permissions: read audio files (to find and play your music), notifications (playback controls),
   foreground media service and wake lock (keep playing with the screen off).
+  Optionally (Android 13+), a music folder you pick in Settings: only to read cover images (cover.jpg, folder.jpg)
+  stored next to your music. You can remove it in Settings at any time.
 - Stored on your device only: the music library index and extracted cover art, playlists, favorites,
   play history, the playback queue and settings. Clear them in the app's settings, by clearing app data,
   or by uninstalling.

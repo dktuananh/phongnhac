@@ -1,4 +1,4 @@
-# Kiểm tra mỗi lần push lên main và mỗi pull request: test lõi Rust + build app.
+# Kiểm tra mỗi lần push lên main và mỗi pull request: test lõi Rust + build app + lint.
 # Chạy trên Windows để dùng nguyên scripts/build-rust.ps1 như máy phát triển.
 name: CI
 
@@ -32,7 +32,7 @@ jobs:
         run: cargo clippy -p musiccore --all-targets -- -D warnings
 
   android:
-    name: App Android (build + unit test)
+    name: App Android (build + unit test + lint)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,6 +55,16 @@ jobs:
       - name: Build app + unit test
         working-directory: android
         run: ./gradlew.bat :app:assembleDebug :playback:testDebugUnitTest
+      # Lỗi lint (vd. gọi API mới hơn minSdk) làm hỏng CI; cảnh báo thì không.
+      - name: Lint
+        working-directory: android
+        run: ./gradlew.bat :app:lintDebug :playback:lintDebug
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: lint-reports
+          path: android/*/build/reports/lint-results-*.html
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: app-debug
