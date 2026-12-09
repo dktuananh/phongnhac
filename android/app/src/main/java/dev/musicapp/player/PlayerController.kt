@@ -144,11 +144,7 @@ class PlayerController(
 
     /** Tắt → lặp tất cả → lặp một bài → tắt. */
     fun cycleRepeat() = withController {
-        it.repeatMode = when (it.repeatMode) {
-            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-            else -> Player.REPEAT_MODE_OFF
-        }
+        it.repeatMode = nextRepeatMode(it.repeatMode)
     }
 
     // ---------- Hàng đợi ----------
@@ -310,3 +306,10 @@ fun Track.toMediaItem(): MediaItem =
                 .build()
         )
         .build()
+
+/** Thứ tự nút lặp: Tắt → Lặp danh sách → Lặp một bài → Tắt. */
+fun nextRepeatMode(mode: Int): Int = when (mode) {
+    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+    else -> Player.REPEAT_MODE_OFF
+}
