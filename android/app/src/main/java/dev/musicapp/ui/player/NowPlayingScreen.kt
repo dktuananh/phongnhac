@@ -32,9 +32,6 @@ import androidx.compose.material.icons.filled.BedtimeOff
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
@@ -42,7 +39,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -59,12 +55,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.media3.common.Player
 import dev.musicapp.player.PlayerController
 import kotlinx.coroutines.flow.StateFlow
 import dev.musicapp.player.SleepTimer
@@ -179,11 +173,7 @@ fun NowPlayingScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ToggleIcon(
-                    active = state.shuffle,
-                    onClick = controller::toggleShuffle,
-                    label = if (state.shuffle) "Tắt xáo trộn" else "Bật xáo trộn",
-                ) { Icon(Icons.Default.Shuffle, it) }
+                ShuffleButton(state.shuffle, controller::toggleShuffle)
                 IconButton(onClick = controller::previous, Modifier.size(56.dp)) {
                     Icon(Icons.Default.SkipPrevious, "Bài trước", Modifier.size(36.dp))
                 }
@@ -194,17 +184,7 @@ fun NowPlayingScreen(
                 IconButton(onClick = controller::next, Modifier.size(56.dp)) {
                     Icon(Icons.Default.SkipNext, "Bài tiếp", Modifier.size(36.dp))
                 }
-                ToggleIcon(
-                    active = state.repeatMode != Player.REPEAT_MODE_OFF,
-                    onClick = controller::cycleRepeat,
-                    label = when (state.repeatMode) {
-                        Player.REPEAT_MODE_ALL -> "Đang lặp tất cả"
-                        Player.REPEAT_MODE_ONE -> "Đang lặp một bài"
-                        else -> "Không lặp"
-                    },
-                ) {
-                    Icon(if (state.repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat, it)
-                }
+                RepeatButton(state.repeatMode, controller::cycleRepeat)
             }
 
             Spacer(Modifier.weight(0.3f))
@@ -309,22 +289,6 @@ private fun SeekBar(controller: PlayerController, durationMs: Long, mediaId: Str
     }
 }
 
-@Composable
-private fun ToggleIcon(
-    active: Boolean,
-    onClick: () -> Unit,
-    label: String,
-    icon: @Composable (String) -> Unit,
-) {
-    IconButton(
-        onClick = onClick,
-        colors = IconButtonDefaults.iconButtonColors(
-            contentColor = if (active) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-            containerColor = Color.Transparent,
-        ),
-    ) { icon(label) }
-}
 
 /** Nhãn nút hẹn giờ, đếm ngược mỗi giây. */
 @Composable

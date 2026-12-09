@@ -67,6 +67,7 @@ import dev.musicapp.AppContainer
 import dev.musicapp.core.Track
 import dev.musicapp.data.LibraryRepository
 import dev.musicapp.data.M3uFiles
+import dev.musicapp.ui.player.RepeatButton
 import dev.musicapp.ui.components.Artwork
 import dev.musicapp.ui.components.EmptyState
 import dev.musicapp.ui.components.LoadingBox
@@ -376,8 +377,10 @@ private fun DetailHeader(source: DetailSource, head: Header, tracks: List<Track>
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        val player by container.player.state.collectAsStateWithLifecycle()
         Row(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(top = 12.dp),
         ) {
             Button(onClick = { container.player.play(tracks) }) {
@@ -388,6 +391,8 @@ private fun DetailHeader(source: DetailSource, head: Header, tracks: List<Track>
                 Icon(Icons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
                 Text("  Ngẫu nhiên")
             }
+            // Chế độ lặp chung của trình phát: chọn trước rồi bấm Phát (lặp cả danh sách này / lặp một bài).
+            RepeatButton(player.repeatMode, container.player::cycleRepeat)
         }
     }
 }
